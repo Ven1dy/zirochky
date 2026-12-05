@@ -1,36 +1,55 @@
 /**
- * Tilt steering, like a steering wheel that springs back: tilt the phone / tablet past TILT_ON degrees and
- * the hero moves ONE lane that way; level it again and it stays in that lane; tilt again for the next lane.
- * The on-screen arrows and taps keep working alongside. Handles landscape/portrait via the screen angle
- * (incl. a page drawn turned on a phone held upright, core/Orient.ts); the level pose is calibrated on
- * enable, at every race start and whenever the screen turns, and slowly follows the hands while level.
+ * Tilt steering: dip the right or left edge of the phone / tablet past TILT_ON degrees and the hero moves one
+ * lane that way. Keep it tilted and it goes on moving a lane every REPEAT seconds; level the phone in time to
+ * stay in the lane you want. The on-screen arrows and taps keep working alongside.
+ *
+ * The tilt is measured from gravity, not from the raw Euler angles: beta / gamma jump by 180° when a phone in
+ * landscape is held near upright (gimbal lock), which used to fire a lane the wrong way or none at all. The
+ * roll is the angle of the screen's left-right axis to the horizon, so "level" is simply both edges at the
+ * same height, whatever the grip (flat on the knees or upright like a wheel), and there is nothing to
+ * calibrate: a phone tilted at the moment of a race start or a screen turn no longer shifts the zero.
+ * Landscape / portrait come from the screen angle (incl. a page drawn turned on a phone held upright,
+ * core/Orient.ts).
  */
 
 import { onRotate, viewAngle } from './Orient';
 
 /** Tilt (deg from level) that moves one lane. */
 const TILT_ON = 12;
-/** Back under this (deg) counts as level again: the next tilt may move another lane. */
+/** Back under this (deg) counts as level again. */
 const TILT_OFF = 6;
-/** While level, the level pose follows the hands this fast (1/s), so a slowly drifting grip stays level. */
-const DRIFT = 0.4;
+/** Held past TILT_ON: the first extra lane after this long (s)... */
+const FIRST_REPEAT = 0.55;
+/** ...then one more lane every this long (s). */
+const REPEAT = 0.45;
+/** Just after levelling, a swing past level to the other side (the hands springing back) is not a turn (s). */
+const SPRING_BACK = 0.12;
+const DEG = Math.PI / 180;
 
 type PermissionedEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
 export class Tilt {
   /** True once a deviceorientation event has actually arrived. */
   available = false;
+  /** The last non-zero pulse() was a repeat of a held tilt (not a fresh one). */
+  repeated = false;
   private on = false;
-  private raw = 0;
-  private neutral = 0;
+  /** Roll toward screen-right, deg (-90..90). */
+  private roll = 0;
   private smooth = 0;
-  /** Direction already used by the current tilt (0 = level, the next tilt may steer). */
+  /** Side the phone is tilted to right now (0 = level). */
   private held: -1 | 0 | 1 = 0;
-  private needCal = true;
+  /** Seconds to the next repeat lane while held. */
+  private repeatT = Infinity;
+  /** Side of the tilt just levelled, and how long the spring-back guard still holds. */
+  private lastDir: -1 | 0 | 1 = 0;
+  private guard = 0;
+  /** Take the current pose as it is on the next pulse: a tilt already held must be levelled before it steers. */
+  private snap = true;
   private angle = -1;
 
   constructor() {
-    onRotate(() => this.calibrate());
+    onRotate(() => this.reset());
   }
 
   private readonly handler = (e: DeviceOrientationEvent): void => {
@@ -38,22 +57,24 @@ export class Tilt {
     this.available = true;
     const a = viewAngle();
     if (a !== this.angle) {
-      // the screen turned: the old level pose means nothing on the new axis
+      // the screen turned: a new left-right axis
       this.angle = a;
-      this.needCal = true;
+      this.snap = true;
     }
-    // Roll toward screen-right: portrait = gamma, landscape = +/-beta.
-    let v: number;
-    if (a === 90) v = e.beta;
-    else if (a === 270) v = -e.beta;
-    else if (a === 180) v = -e.gamma;
-    else v = e.gamma;
-    this.raw = v;
-    if (this.needCal) {
-      this.neutral = v;
-      this.smooth = 0;
-      this.needCal = false;
-    }
+    // "Up" in the device's own axes (x right, y top, z out of the screen), from W3C Z-X'-Y'' Euler angles:
+    // continuous through the beta/gamma flips.
+    const b = e.beta * DEG;
+    const g = e.gamma * DEG;
+    const ux = -Math.cos(b) * Math.sin(g);
+    const uy = Math.sin(b);
+    // The screen's right in device axes: portrait +x, 90° -y, 180° -x, 270° +y. The right edge dips -> "up"
+    // leans to the left -> -up·right grows.
+    let s: number;
+    if (a === 90) s = uy;
+    else if (a === 270) s = -uy;
+    else if (a === 180) s = ux;
+    else s = -ux;
+    this.roll = Math.asin(Math.max(-1, Math.min(1, s))) / DEG;
   };
 
   /** iOS 13+ needs a permission prompt inside a user gesture; resolves true when tilt can be used. */
@@ -75,39 +96,58 @@ export class Tilt {
   setEnabled(v: boolean): void {
     if (v === this.on || typeof window === 'undefined') return;
     this.on = v;
-    if (v) {
-      window.addEventListener('deviceorientation', this.handler);
-      this.calibrate();
-    } else {
-      window.removeEventListener('deviceorientation', this.handler);
-      this.held = 0;
-    }
+    if (v) window.addEventListener('deviceorientation', this.handler);
+    else window.removeEventListener('deviceorientation', this.handler);
+    this.reset();
   }
 
-  /** Take the current pose as neutral (next sample). */
-  calibrate(): void {
-    this.needCal = true;
-    this.held = 0;
+  /** Race start / screen turn: a tilt held right now does not steer until the phone is levelled once. */
+  reset(): void {
+    this.snap = true;
   }
 
-  /** -1 / 1 once per tilt past TILT_ON (one lane that way), else 0. */
+  /** -1 / 1 when the hero should move one lane that way (a fresh tilt, or a repeat while held), else 0. */
   pulse(dt: number): -1 | 0 | 1 {
-    if (!this.on || this.needCal || !this.available) return 0;
-    let d = this.raw - this.neutral;
-    if (d > 180) d -= 360;
-    else if (d < -180) d += 360;
-    this.smooth += (d - this.smooth) * Math.min(1, dt * 14);
-    const mag = Math.abs(this.smooth);
-    if (mag < TILT_OFF) {
-      this.held = 0;
-      this.neutral += d * Math.min(1, dt * DRIFT);
+    if (!this.on || !this.available) return 0;
+    this.guard = Math.max(0, this.guard - dt);
+    if (this.snap) {
+      this.snap = false;
+      this.smooth = this.roll;
+      this.held = Math.abs(this.roll) < TILT_OFF ? 0 : this.roll > 0 ? 1 : -1;
+      this.repeatT = Infinity;
+      this.guard = 0;
       return 0;
     }
+    this.smooth += (this.roll - this.smooth) * Math.min(1, dt * 14);
+    const mag = Math.abs(this.smooth);
+    if (mag < TILT_OFF) {
+      if (this.held !== 0) {
+        this.lastDir = this.held;
+        this.guard = SPRING_BACK;
+      }
+      this.held = 0;
+      return 0;
+    }
+    // between OFF and ON: still the same tilt, but too little to steer or repeat
     if (mag < TILT_ON) return 0;
     const dir = this.smooth > 0 ? 1 : -1;
-    if (this.held === dir) return 0;
+    if (this.held === dir) {
+      this.repeatT -= dt;
+      if (this.repeatT > 0) return 0;
+      this.repeatT = REPEAT;
+      this.repeated = true;
+      return dir;
+    }
+    if (this.held === 0 && dir === -this.lastDir && this.guard > 0) {
+      // the hands sprang back past level: ignore this side until it is levelled again
+      this.held = dir;
+      this.repeatT = Infinity;
+      return 0;
+    }
     // From level, or flicked straight over to the other side: one lane that way.
     this.held = dir;
+    this.repeatT = FIRST_REPEAT;
+    this.repeated = false;
     return dir;
   }
 }

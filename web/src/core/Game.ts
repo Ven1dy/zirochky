@@ -78,7 +78,7 @@ export class Game implements UiActions {
   private honkCd = 0;
   private boot = 0;
   private pedal: -1 | 0 | 1 = 0;
-  /** Tilt steering: each tilt moves one lane (see Tilt.ts). */
+  /** Tilt steering: a tilt moves one lane, held it keeps moving (see Tilt.ts). */
   private readonly tilt = new Tilt();
   /** Motion permission asked this session (see askTilt). */
   private tiltAsked = false;
@@ -250,10 +250,11 @@ export class Game implements UiActions {
       this.race.holdGas = this.pedal;
       // One-touch: ease up to a comfortable speed on its own (brake key still works).
       if (this.save.oneTouch) this.race.holdGas = this.race.speed01() < ONE_TOUCH_SPEED01 ? 1 : 0;
-      // Tilt: one lane per tilt, like a tap on an arrow (the arrows and taps still work alongside).
+      // Tilt: a tilt is a tap on an arrow, held it repeats (a repeat into the road edge is skipped, no bumping).
       if (this.save.tilt && !this.demo) {
         const dir = this.tilt.pulse(dt);
-        if (dir !== 0) this.race.tapDir = dir;
+        const lane = this.race.lane + dir;
+        if (dir !== 0 && (!this.tilt.repeated || (lane >= 0 && lane < this.view.lanes))) this.race.tapDir = dir;
       }
       if (this.demo) {
         this.race.holdGas = 1;
@@ -558,7 +559,7 @@ export class Game implements UiActions {
     this.startTrip();
     this.beginIntro(true);
     this.askTilt();
-    this.tilt.calibrate();
+    this.tilt.reset();
     bus.emit('raceStart', { mode: this.save.mode });
     this.persist();
   }
@@ -598,7 +599,7 @@ export class Game implements UiActions {
     this.race.begin(this.menuScroll);
     this.startTrip();
     this.beginIntro(false);
-    this.tilt.calibrate();
+    this.tilt.reset();
     bus.emit('raceStart', { mode: this.save.mode });
     this.persist();
   }
