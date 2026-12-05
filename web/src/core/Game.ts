@@ -78,9 +78,8 @@ export class Game implements UiActions {
   private honkCd = 0;
   private boot = 0;
   private pedal: -1 | 0 | 1 = 0;
-  /** Tilt steering (device angle -> target lane) and its own lane-change cooldown. */
+  /** Tilt steering: each tilt moves one lane (see Tilt.ts). */
   private readonly tilt = new Tilt();
-  private tiltCd = 0;
   /** Motion permission asked this session (see askTilt). */
   private tiltAsked = false;
   private cheerId = 0;
@@ -251,13 +250,10 @@ export class Game implements UiActions {
       this.race.holdGas = this.pedal;
       // One-touch: ease up to a comfortable speed on its own (brake key still works).
       if (this.save.oneTouch) this.race.holdGas = this.race.speed01() < ONE_TOUCH_SPEED01 ? 1 : 0;
-      this.tiltCd = Math.max(0, this.tiltCd - dt);
+      // Tilt: one lane per tilt, like a tap on an arrow (the arrows and taps still work alongside).
       if (this.save.tilt && !this.demo) {
-        const to = this.tilt.target(this.view.lanes, dt);
-        if (to >= 0 && to !== this.race.lane && this.tiltCd === 0 && this.race.tapDir === 0) {
-          this.race.tapDir = Math.sign(to - this.race.lane);
-          this.tiltCd = 0.17;
-        }
+        const dir = this.tilt.pulse(dt);
+        if (dir !== 0) this.race.tapDir = dir;
       }
       if (this.demo) {
         this.race.holdGas = 1;

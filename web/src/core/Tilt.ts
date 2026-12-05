@@ -1,14 +1,19 @@
 /**
- * Tilt steering: the device angle (deviceorientation) becomes a TARGET LANE (absolute control:
- * level = middle lane, tilted ~TILT_RANGE deg = edge lane), which is easier for toddlers than pulses.
- * Handles landscape/portrait via the screen orientation angle; the neutral angle is calibrated
- * on enable and at every race start.
+ * Tilt steering, like a steering wheel that springs back: tilt the phone / tablet past TILT_ON degrees and
+ * the hero moves ONE lane that way; level it again and it stays in that lane; tilt again for the next lane.
+ * The on-screen arrows and taps keep working alongside. Handles landscape/portrait via the screen angle
+ * (incl. a page drawn turned on a phone held upright, core/Orient.ts); the level pose is calibrated on
+ * enable, at every race start and whenever the screen turns, and slowly follows the hands while level.
  */
 
-/** Tilt (deg from neutral) that reaches the outermost lane. */
-const TILT_RANGE = 20;
-/** Extra lane-fraction needed to leave the current lane (hysteresis, prevents jitter). */
-const HYST = 0.18;
+import { onRotate, viewAngle } from './Orient';
+
+/** Tilt (deg from level) that moves one lane. */
+const TILT_ON = 12;
+/** Back under this (deg) counts as level again: the next tilt may move another lane. */
+const TILT_OFF = 6;
+/** While level, the level pose follows the hands this fast (1/s), so a slowly drifting grip stays level. */
+const DRIFT = 0.4;
 
 type PermissionedEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
@@ -19,13 +24,24 @@ export class Tilt {
   private raw = 0;
   private neutral = 0;
   private smooth = 0;
-  private lane = -1;
+  /** Direction already used by the current tilt (0 = level, the next tilt may steer). */
+  private held: -1 | 0 | 1 = 0;
   private needCal = true;
+  private angle = -1;
+
+  constructor() {
+    onRotate(() => this.calibrate());
+  }
 
   private readonly handler = (e: DeviceOrientationEvent): void => {
     if (e.beta === null || e.gamma === null) return;
     this.available = true;
-    const a = screenAngle();
+    const a = viewAngle();
+    if (a !== this.angle) {
+      // the screen turned: the old level pose means nothing on the new axis
+      this.angle = a;
+      this.needCal = true;
+    }
     // Roll toward screen-right: portrait = gamma, landscape = +/-beta.
     let v: number;
     if (a === 90) v = e.beta;
@@ -64,34 +80,34 @@ export class Tilt {
       this.calibrate();
     } else {
       window.removeEventListener('deviceorientation', this.handler);
-      this.lane = -1;
+      this.held = 0;
     }
   }
 
   /** Take the current pose as neutral (next sample). */
   calibrate(): void {
     this.needCal = true;
-    this.lane = -1;
+    this.held = 0;
   }
 
-  /** Target lane for `lanes` lanes, or -1 while no data. `cur` = the hero's current lane. */
-  target(lanes: number, dt: number): number {
-    if (!this.on || this.needCal || !this.available) return -1;
+  /** -1 / 1 once per tilt past TILT_ON (one lane that way), else 0. */
+  pulse(dt: number): -1 | 0 | 1 {
+    if (!this.on || this.needCal || !this.available) return 0;
     let d = this.raw - this.neutral;
     if (d > 180) d -= 360;
     else if (d < -180) d += 360;
-    this.smooth += (d - this.smooth) * Math.min(1, dt * 12);
-    const x = Math.max(-1, Math.min(1, this.smooth / TILT_RANGE));
-    const f = ((x + 1) / 2) * (lanes - 1);
-    if (this.lane < 0 || this.lane >= lanes) this.lane = Math.round(f);
-    else if (Math.abs(f - this.lane) > 0.5 + HYST) this.lane = Math.round(f);
-    return this.lane;
+    this.smooth += (d - this.smooth) * Math.min(1, dt * 14);
+    const mag = Math.abs(this.smooth);
+    if (mag < TILT_OFF) {
+      this.held = 0;
+      this.neutral += d * Math.min(1, dt * DRIFT);
+      return 0;
+    }
+    if (mag < TILT_ON) return 0;
+    const dir = this.smooth > 0 ? 1 : -1;
+    if (this.held === dir) return 0;
+    // From level, or flicked straight over to the other side: one lane that way.
+    this.held = dir;
+    return dir;
   }
-}
-
-function screenAngle(): number {
-  const so = typeof screen !== 'undefined' ? screen.orientation : undefined;
-  let a = so ? so.angle : ((window as unknown as { orientation?: number }).orientation ?? 0);
-  a = ((a % 360) + 360) % 360;
-  return a;
 }

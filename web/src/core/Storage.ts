@@ -10,8 +10,9 @@ export const DEFAULT_FPS = 60;
  * Bumped when a stored setting must be reset for everyone. v2: the FPS default went from 144 to 60,
  * so saves without it get 60 once; after that the player's own pick is kept.
  * v3: oneTouch is reset to off once (it had been left on by testing with &onetouch).
+ * v4: tilt steering became on by default, so older saves get it switched on once.
  */
-const SAVE_V = 3;
+const SAVE_V = 4;
 
 /**
  * 'easy'   — «Легка»: no game over, bumps only wobble (stars are never lost).
@@ -74,7 +75,7 @@ const KEY = 'zirochky.save.v1';
 
 const DEFAULTS: SaveData = {
   best: 0, mode: 'easy', board: [], music: true, sfx: true, musicVol: 1, sfxVol: 1, fps: DEFAULT_FPS, lanes: 3, pickId: 'car',
-  totalStars: 0, stickers: [], stickersSeen: 0, tripDest: '', trips: {}, oneTouch: false, tilt: false, haptics: true,
+  totalStars: 0, stickers: [], stickersSeen: 0, tripDest: '', trips: {}, oneTouch: false, tilt: true, haptics: true,
   play: 'story', wallet: 0, owned: [], deco: {},
 };
 
@@ -106,7 +107,7 @@ export function loadSave(): SaveData {
       tripDest: typeof d.tripDest === 'string' ? d.tripDest : '',
       trips: isCountMap(d.trips) ? { ...d.trips } : {},
       oneTouch: v >= 3 && typeof d.oneTouch === 'boolean' ? d.oneTouch : false,
-      tilt: typeof d.tilt === 'boolean' ? d.tilt : false,
+      tilt: v >= 4 && typeof d.tilt === 'boolean' ? d.tilt : true,
       haptics: typeof d.haptics === 'boolean' ? d.haptics : true,
       play: PLAY_STYLES.includes(d.play as PlayStyle) ? (d.play as PlayStyle) : 'story',
       // Saves from before the shop: every star collected so far is there to spend.
