@@ -209,21 +209,22 @@ export class Effects {
     });
   }
 
-  updateWeather(dt: number, fx: WeatherFx, viewW: number, viewH: number, speed: number): void {
+  /** gust = 0..1 wind strength: leaves sweep sideways faster (and a few more of them spawn). */
+  updateWeather(dt: number, fx: WeatherFx, viewW: number, viewH: number, speed: number, gust = 0): void {
     this.weatherCd -= dt;
-    if (fx && this.weatherCd <= 0 && this.weather.length < 46) {
-      this.weatherCd = 0.12;
+    if (fx && this.weatherCd <= 0 && this.weather.length < 46 + gust * 20) {
+      this.weatherCd = 0.12 - gust * 0.08;
       this.weather.push({
-        x: randf() * viewW, y: -20, vx: randRange(-30, 30), vy: randRange(60, 120), r: randRange(3, 7),
+        x: randf() * (viewW + gust * 300) - gust * 300, y: -20, vx: randRange(-30, 30), vy: randRange(60, 120), r: randRange(3, 7),
         rot: randf() * TAU, sway: randf() * TAU, kind: fx,
       });
     }
     compact(this.weather, (w) => {
       w.sway += dt * 2;
       w.rot += dt * 2.5;
-      w.x += (w.vx + Math.sin(w.sway) * 30) * dt;
+      w.x += (w.vx + Math.sin(w.sway) * 30 + gust * 520) * dt;
       w.y += (w.vy + speed * 0.35) * dt;
-      return w.y <= viewH + 20;
+      return w.y <= viewH + 20 && w.x < viewW + 60;
     });
   }
 

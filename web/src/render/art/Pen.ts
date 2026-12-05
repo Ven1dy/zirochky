@@ -3,28 +3,14 @@
  * drawn inflated by the outline width in the ink colour, then in the COLOUR pass, where it is drawn
  * normally. Overlapping shapes therefore share one clean outer outline, like a sticker.
  *
- * Rules (same as the Godot helpers these mirror):
+ * Rules:
  *  - Shapes with alpha <= 0.85 are never outlined (highlights, glass glints, shading).
  *  - `dot`, `oval`, `fill`, `stroke`, `glow` are decoration: drawn only in the colour pass.
  *  - Use `p.inkPass` to skip expensive decoration early (`if (p.inkPass) return;` at the point
- *    where only decoration is left, exactly like `if ink: return` in the Godot code).
+ *    where only decoration is left).
  *
- * Godot -> Pen cheat sheet:
- *   _c(p, r, col)            -> p.c(x, y, r, col, a)
- *   _ell(c, rx, ry, col)     -> p.ell(x, y, rx, ry, col, a)
- *   _poly(pts, col)          -> p.poly([x0, y0, x1, y1, ...], col, a)
- *   _rect(Rect2(x,y,w,h))    -> p.rect(x, y, w, h, col, a)
- *   _rrect(Rect2, rad, col)  -> p.rrect(x, y, w, h, rad, col, a)
- *   _line(a, b, col, w)      -> p.line(ax, ay, bx, by, col, w, a)
- *   _cap(a, b, r, col)       -> p.cap(ax, ay, bx, by, r, col, a)
- *   _arc(c, r, a0, a1, col, w) -> p.arc(cx, cy, r, a0, a1, col, w, a)
- *   _dot / _oval / _fill / draw_line / draw_polyline -> p.dot / p.oval / p.fill / p.stroke
- *   _star_pts(r, inner, off) + _poly -> p.star(x, y, r, inner, col)
- *   _eyes / _smile / _blush / _snowtop / _win -> same-named helpers below
- *   _leaf(i) -> c.leaf[i];  _tc("water") -> c.theme.water;  _season() == "snow" -> c.winter
- *   _g(col) -> just col (day/night grading and fog are applied by the renderer)
- *   Color("#rrggbb") -> 0xrrggbb;  Color(1, 1, 1, 0.3) -> (0xffffff, alpha 0.3)
- *   clock / anim based motion -> use c.frame (bake a few frames) or ArtEntry.anim / parts.
+ * Colours are 0xrrggbb numbers with a separate alpha. For motion, use c.frame (bake a few frames)
+ * or ArtEntry.anim / parts.
  */
 
 import type { Graphics } from 'pixi.js';

@@ -14,10 +14,10 @@ const SVG = `<svg viewBox="0 0 120 76" aria-hidden="true">
 <circle cx="60" cy="60" r="12" fill="#ffe14a" stroke="${INK}" stroke-width="3.2"/>
 <circle cx="56" cy="57" r="1.7" fill="${INK}"/><circle cx="64" cy="57" r="1.7" fill="${INK}"/>
 <path class="mouth" d="M55 62Q60 64 65 62" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>
-<g class="spark"><path d="M102 4l2.2 6.2 6.2 2.2-6.2 2.2L102 21l-2.2-6.4-6.2-2.2 6.2-2.2z" fill="#fff" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/></g>
-</svg>`;
+</svg>
+<svg class="spark" viewBox="91 2 22 22" aria-hidden="true"><path d="M102 4l2.2 6.2 6.2 2.2-6.2 2.2L102 21l-2.2-6.4-6.2-2.2 6.2-2.2z" fill="#fff" stroke="${INK}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 
-/** Top-right gauge: smooth needle, smiling face, sparkle at top speed. */
+/** Bottom-right gauge: smooth needle, smiling face, sparkle at top speed. */
 export class Speedometer implements Component {
   private root: HTMLElement;
   private needle: SVGElement;

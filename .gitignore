@@ -1,5 +1,3 @@
-.godot/
-*.translation
-export/
 shot.png
 .claude/
+__pycache__/

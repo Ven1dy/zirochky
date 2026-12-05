@@ -1,8 +1,8 @@
-/** Structures: houses, farm buildings, harbour, street furniture, viaduct, bunting (ported from game.gd _d_*). */
+/** Structures: houses, farm buildings, harbour, street furniture, bunting. */
 
 import { TAU } from '../../../core/math';
 import type { Pen } from '../Pen';
-import { TIRE, EYE } from '../Pen';
+import { EYE } from '../Pen';
 import type { ArtCtx, ArtRegistry } from '../types';
 
 const SNOWC = 0xfbfdff;
@@ -417,73 +417,6 @@ function drawPole(p: Pen): void {
   p.rect(-3, -168, 1.5, 160, 0xffffff, 0.22);
 }
 
-// --- viaduct -----------------------------------------------------------------
-function archFill(p: Pen, cx: number, half: number, ytop: number, rise: number, col: number): void {
-  const pts = [cx - half, ytop];
-  for (let j = 0; j <= 12; j++) {
-    const a = Math.PI - (j / 12) * Math.PI;
-    pts.push(cx + Math.cos(a) * half, ytop + rise - Math.sin(a) * (rise - 8));
-  }
-  pts.push(cx + half, ytop);
-  p.poly(pts, col);
-}
-
-function drawViaduct(p: Pen, c: ArtCtx): void {
-  const stone = 0xd6c2a6;
-  const dark = 0xb29c80;
-  const deck = -420;
-  const piers = [470, 990, 1510, 2030, 2550, 3070];
-  for (const sx of [-1, 1]) for (const px of piers) p.rect(px * sx - 50, deck + 40, 100, -deck - 40, stone);
-  archFill(p, 0, 420, deck + 40, 120, stone);
-  for (const sx of [-1, 1]) {
-    for (let i = 0; i < piers.length - 1; i++) {
-      archFill(p, ((piers[i] + piers[i + 1]) * 0.5) * sx, (piers[i + 1] - piers[i]) * 0.5 - 50, deck + 40, 100, stone);
-    }
-  }
-  p.rect(-3400, deck - 6, 6800, 50, stone);
-  p.rect(-3400, deck - 18, 6800, 12, dark);
-  // frozen train
-  const tx = 300;
-  const cols = [0xff4d5a, 0xffd23f, 0x3d8bff, 0x3cb44a];
-  const base = deck - 18;
-  for (let car = 0; car < 4; car++) {
-    const cx = tx - car * 160;
-    p.c(cx - 42, base - 6, 13, TIRE);
-    p.c(cx + 42, base - 6, 13, TIRE);
-    if (car === 0) {
-      p.rect(cx + 26, base - 112, 18, 30, 0x3b3548);
-      p.rrect(cx - 68, base - 96, 64, 80, 10, cols[0]);
-      p.rrect(cx - 6, base - 66, 74, 50, 14, cols[0]);
-      p.win(cx - 58, base - 86, 42, 30, 6, -1);
-    } else {
-      p.rrect(cx - 66, base - 72, 132, 56, 12, cols[car]);
-      p.win(cx - 52, base - 62, 40, 26, 6, -1);
-      p.win(cx + 12, base - 62, 40, 26, 6, -1);
-    }
-  }
-  if (p.inkPass) return;
-  for (let x = -3200; x < 3200; x += 160) p.stroke([x, deck - 4, x, deck + 42], dark, 3);
-  for (const px of piers) {
-    for (const sx of [-1, 1]) {
-      for (let j = 0; j < 4; j++) {
-        const y = deck + 120 + j * 70;
-        p.stroke([px * sx - 50, y, px * sx + 50, y], dark, 3);
-      }
-      p.rect(px * sx + 30, deck + 40, 20, -deck - 40, SHADE, 0.1);
-    }
-  }
-  p.rect(-3400, deck + 22, 6800, 18, SHADE, 0.12);
-  if (c.winter) p.rect(-3400, deck - 26, 6800, 9, SNOWC);
-  p.dot(tx + 66, deck - 58, 4, 0xfff4b0);
-  p.dot(tx + 28, deck - 64, 4, EYE);
-  p.dot(tx + 48, deck - 64, 4, EYE);
-  arcStroke(p, tx + 38, deck - 54, 8, 0.4, Math.PI - 0.4, EYE, 3, 1, 8);
-  for (let i = 0; i < 4; i++) {
-    const t = i * 0.25 + 0.1;
-    p.dot(tx + 35 - t * 90, deck - 140 - t * 50, 10 + t * 16, 0xffffff, 0.7 * (1 - t));
-  }
-}
-
 // --- bunting -----------------------------------------------------------------
 function drawBunting(p: Pen): void {
   const hw = 480;
@@ -545,6 +478,5 @@ export const STRUCTURE_ART: ArtRegistry = {
   hydrant: { draw: (p) => drawHydrant(p), shadow: 12 },
   marker: { draw: drawMarker, shadow: 6, night: true },
   pole: { draw: (p) => drawPole(p), shadow: 8 },
-  viaduct: { draw: drawViaduct, shadow: 0, seasonal: true },
   bunting: { draw: (p) => drawBunting(p), shadow: 0 },
 };

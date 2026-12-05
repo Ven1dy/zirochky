@@ -8,14 +8,22 @@ import type { GameAudio } from '../audio/types';
 import { OB_MODE, OB_RATE, OB_SETS, OB_SOFT, type ObstacleKind } from '../config/biomes';
 import {
   ACCEL, BRAKE, COAST, MAGNET_TIME, MAX_SPEED, MIN_SPEED, OB_HEDGE_ROLL, OB_PAUSE, OB_VERGE, OB_WALK,
-  LIFE_CD, MAX_LIVES, ROW_GAP, SPEED, STAR_LIFT, STARS_PER_CHEER, STARS_PER_SEASON, VIEW_DIST,
+  LIFE_CD, MAX_LIVES, ROW_GAP, SPEED, STAR_CHEER_STEP, STAR_CHEERS, STAR_LIFT, STARS_PER_SEASON, VIEW_DIST,
 } from '../config/constants';
+import { TRIP_DECEL } from '../config/trips';
 import { THEMES } from '../config/themes';
+import { bus } from '../core/bus';
+import { t } from '../i18n';
 import { hsv } from '../core/color';
 import { clamp, damp, pickOne, randf, randRange, shuffle, smoothstep } from '../core/math';
 import type { View } from '../world/View';
 import type { WorldState } from '../world/WorldState';
 import type { Effects } from './Effects';
+import type { RaceFeature } from './feature';
+import { Patterns } from './Patterns';
+import { Powers } from './Powers';
+import { RoadEvents } from './RoadEvents';
+import { StickerSpawner } from './Stickers';
 import { reactObstacle } from './Obstacles';
 import type { Obstacle, Pickup } from './types';
 
@@ -27,7 +35,21 @@ export interface RaceHooks {
   lost(): void;
 }
 
-const CHEER_WORDS = ['Молодець!', 'Супер!', 'Ура!', 'Чудово!', 'Клас!'];
+/**
+ * The cheer milestone crossed going from `prev` to `score` stars (see STAR_CHEERS), or 0.
+ * The word grows with it: Молодець → Клас → Супер → Чудово → Ура.
+ */
+function starCheer(prev: number, score: number): { n: number; word: `cheer${1 | 2 | 3 | 4 | 5}` } | null {
+  let n = STAR_CHEERS.find((m) => prev < m && score >= m) ?? 0;
+  const last = STAR_CHEERS[STAR_CHEERS.length - 1];
+  if (!n && score > last) {
+    const k = Math.floor(score / STAR_CHEER_STEP) * STAR_CHEER_STEP;
+    if (k > prev && k > last) n = k;
+  }
+  if (!n) return null;
+  const word = n < 50 ? 'cheer1' : n < 100 ? 'cheer5' : n < 150 ? 'cheer2' : n < 500 ? 'cheer4' : 'cheer3';
+  return { n, word };
+}
 const SNOW_SWAP: readonly ObstacleKind[] = ['puddle', 'molehill', 'leaves', 'ring'];
 
 export class Race {
@@ -50,6 +72,8 @@ export class Race {
   hurtId = 0;
   /** Out of lives: the car rolls to a stop, no input, no collisions. */
   over = false;
+  /** «Подорож»: road position of the finish line; the hero brakes to stop exactly there (null = endless). */
+  stopAt: number | null = null;
   /** The current hit costs a life (its 'hurt' sound replaces the thud). */
   private lifeHit = false;
   wobble = 0;
@@ -63,9 +87,19 @@ export class Race {
   readonly pickups: Pickup[] = [];
   readonly obstacles: Obstacle[] = [];
 
+  // Feature plug-ins (see feature.ts). Order matters for guard(): the first non-null answer wins.
+  readonly patterns = new Patterns();
+  readonly stickers = new StickerSpawner();
+  readonly powers = new Powers();
+  readonly events = new RoadEvents();
+  readonly features: RaceFeature[] = [this.patterns, this.stickers, this.powers, this.events];
+  /** Extra speed multiplier set by features each frame (turbo, train crossing slow-down...). 1 = none. */
+  speedMul = 1;
+
   private moveCd = 0;
   private nextRow = 0;
-  private rowIndex = 0;
+  /** Rows spawned this race (the first few stay obstacle-free). */
+  rowIndex = 0;
   private rowsSinceRainbow = 0;
   private obLast: ObstacleKind | '' = '';
   /** Queued tap steering (-1 / 1). */
@@ -111,6 +145,8 @@ export class Race {
     this.edge = 0;
     this.tapDir = 0;
     this.obLast = '';
+    this.speedMul = 1;
+    for (const f of this.features) f.reset?.(this);
   }
 
   /** Puts the hero in the middle lane and fills the road ahead with fresh rows. */
@@ -152,7 +188,7 @@ export class Race {
     this.carX = damp(this.carX, this.view.laneX(this.lane), 14, dt);
     this.edge = damp(this.edge, 0, 10, dt);
     this.throttle(dt, pedal);
-    this.road += this.speed * dt;
+    this.road += this.roadSpeed * dt;
     this.shown += dt;
     this.scorePop = Math.max(0, this.scorePop - dt * 2.4);
     this.hurtCd = Math.max(0, this.hurtCd - dt);
@@ -178,6 +214,11 @@ export class Race {
         this.pickups[n++] = it;
         continue;
       }
+      // Star rain: still up in the air, can't be caught yet.
+      if ((it.fall ?? 0) > 30) {
+        this.pickups[n++] = it;
+        continue;
+      }
       if (it.kind === 'star' && this.magnetT > 0 && d < 330 && d > -30) {
         it.pull = Math.min(1, it.pull + dt * 2.6);
         if (it.pull >= 1) {
@@ -190,7 +231,11 @@ export class Race {
         const ax = this.view.projX(this.view.laneX(it.lane), d);
         const ay = this.view.projY(d) - STAR_LIFT * s;
         if (it.kind === 'star') this.collect(ax, ay, 1);
-        else this.collectRainbow(ax, ay);
+        else if (it.kind === 'rainbow') this.collectRainbow(ax, ay);
+        else if (!this.features.some((f) => f.pickup?.(this, it, ax, ay))) {
+          // Nobody took it: leave it on the road.
+          this.pickups[n++] = it;
+        }
         continue;
       }
       this.pickups[n++] = it;
@@ -208,6 +253,8 @@ export class Race {
       this.obstacles[n++] = ob;
     }
     this.obstacles.length = n;
+
+    for (const f of this.features) f.update?.(this, dt);
   }
 
   private steer(dt: number, held: -1 | 0 | 1): void {
@@ -224,11 +271,13 @@ export class Race {
       this.edge = dir * 16;
       this.shakeAmp = Math.max(this.shakeAmp, 3);
       this.moveCd = 0.16;
+      bus.emit('steer', { dir, bump: true });
       return;
     }
     this.lane = nxt;
     this.moveCd = 0.17;
     this.audio.play('swish');
+    bus.emit('steer', { dir, bump: false });
   }
 
   /** Gas: speed up (gentler near the top). Nothing: roll down to cruising. Brake: slow down harder. */
@@ -244,10 +293,26 @@ export class Race {
     else if (this.gas < 0) this.speed -= BRAKE * dt;
     else this.speed -= COAST * dt;
     this.speed = clamp(this.speed, MIN_SPEED, MAX_SPEED);
+    if (this.stopAt !== null) {
+      // «Подорож»: glide to a halt exactly at the finish (constant deceleration), whatever the pedal does.
+      const cap = Math.sqrt(2 * TRIP_DECEL * Math.max(0, this.stopAt - this.road)) / Math.max(0.3, this.speedMul) + 2;
+      if (cap < this.speed) this.speed = cap;
+    }
+  }
+
+  /** Road speed this frame: the pedal speed times feature multipliers (turbo, crossing...). */
+  get roadSpeed(): number {
+    return this.speed * this.speedMul;
   }
 
   /** A new contact with an obstacle; in «На рекорд» it costs a life unless still invulnerable. Returns true if the obstacle goes away. */
   private contact(ob: Obstacle): boolean {
+    for (const f of this.features) {
+      const g = f.guard?.(this, ob) ?? null;
+      if (g === 'pass') return false;
+      if (g === 'clear') return true;
+    }
+    bus.emit('hit', { kind: ob.kind });
     const cost = this.normal && this.lifeCd <= 0;
     this.lifeHit = cost;
     const gone = reactObstacle(this, ob);
@@ -257,6 +322,7 @@ export class Race {
       this.hurtId++;
       this.lives = Math.max(0, this.lives - 1);
       this.audio.play('hurt');
+      bus.emit('hurt', { lives: this.lives });
       if (this.lives <= 0) {
         this.over = true;
         this.hooks.lost();
@@ -267,12 +333,19 @@ export class Race {
 
   /** Animation speed factor for hero sprites. */
   get pace(): number {
-    return this.speed / SPEED;
+    // Wheels stop turning at a level crossing (speedMul < 1); turbo does not speed them up further.
+    return (this.speed * Math.min(1, this.speedMul)) / SPEED;
   }
 
   // --- rows -------------------------------------------------------------------
 
   private spawnRow(roadY: number, menuScroll = 0): void {
+    if (!this.patterns.row(this, roadY, menuScroll)) this.defaultRow(roadY, menuScroll);
+    for (const f of this.features) f.afterRow?.(this, roadY, menuScroll);
+  }
+
+  /** A classic row: one star (or rainbow), maybe obstacles in two star-free lanes, maybe spare stars. */
+  defaultRow(roadY: number, menuScroll = 0): void {
     const lanes = this.view.lanes;
     const allowCone = this.rowIndex >= 2 && roadY > 1860;
     this.rowIndex++;
@@ -304,6 +377,7 @@ export class Race {
     if (se === 'winter' && SNOW_SWAP.includes(k)) k = 'snowman';
     else if (se === 'autumn' && (k === 'molehill' || k === 'ball' || k === 'log') && randf() < 0.4) k = 'leaves';
     else if (se === 'spring' && (bi === 0 || bi === 4 || bi === 5) && randf() < 0.25) k = 'puddle';
+    else if (se !== 'winter' && k !== 'puddle' && randf() < this.world.weather.puddleBoost() * 0.35) k = 'puddle';
     this.obLast = k;
     return k;
   }
@@ -325,7 +399,8 @@ export class Race {
     }
   }
 
-  private spawnObstacle(a: number, b: number, ry: number, menuScroll: number): void {
+  /** Obstacle walking/standing between lanes a and b (b = the lane a pacer ambles to). */
+  spawnObstacle(a: number, b: number, ry: number, menuScroll: number): void {
     const kind = this.pickObstacle(ry + menuScroll);
     const ob: Obstacle = {
       kind, lane: a, to: b, roadY: ry, sd: randf(), lx: a, face: Math.sign(b - a) || 1, mv: null,
@@ -416,6 +491,7 @@ export class Race {
     this.score += amount;
     this.scorePop = 1;
     this.hooks.stars(amount);
+    bus.emit('collect', { amount, x, y });
     this.fx.float(x, y - 36, `+${amount}`);
     this.milestones(prev);
     this.fx.burst(x, y, 12, (i) => (i % 2 === 0 ? 0xffe14a : 0xffffff), [90, 230], [0.35, 0.65], [4, 9]);
@@ -426,18 +502,15 @@ export class Race {
     this.magnetT = MAGNET_TIME;
     this.fx.burst(x, y, 18, (i) => hsv(i / 18, 0.7, 1), [140, 300], [0.5, 0.9], [5, 10]);
     this.audio.play('rainbow');
+    bus.emit('power', { kind: 'rainbow', on: true });
     this.collect(x, y, 3);
   }
 
   private milestones(prev: number): void {
-    const tier = (n: number, per: number) => Math.floor(n / per);
-    if (tier(this.score, STARS_PER_SEASON) > tier(prev, STARS_PER_SEASON)) {
-      const next = tier(this.score, STARS_PER_SEASON) % THEMES.length;
-      this.world.setSeason(next);
-      this.hooks.cheer(`${THEMES[next].name}!`, `${tier(this.score, STARS_PER_CHEER) * STARS_PER_CHEER} зірочок!`);
-    } else if (tier(this.score, STARS_PER_CHEER) > tier(prev, STARS_PER_CHEER)) {
-      this.hooks.cheer(pickOne(CHEER_WORDS), `${tier(this.score, STARS_PER_CHEER) * STARS_PER_CHEER} зірочок!`);
-    }
+    const tier = (n: number) => Math.floor(n / STARS_PER_SEASON);
+    if (tier(this.score) > tier(prev)) this.world.setSeason(tier(this.score) % THEMES.length);
+    const c = starCheer(prev, this.score);
+    if (c) this.hooks.cheer(t(`gameplay.${c.word}`), t('gameplay.starsCheer', { n: c.n }));
   }
 
   /** quiet: the obstacle plays its own sound (animals) instead of the thud. */

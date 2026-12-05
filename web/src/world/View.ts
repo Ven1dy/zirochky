@@ -2,7 +2,7 @@
  * Logical view + perspective projection of the straight road.
  *
  * Screen space is "logical px": the 1280x720 reference fitted into the window and expanded on the
- * extra side (like Godot's canvas_items + expand), so w >= 1280 or h >= 720.
+ * extra side, so w >= 1280 or h >= 720.
  * Road space: x is a flat x at the hero's depth (lanes LANE_W apart, the road centred on w/2),
  * d is the distance ahead of the hero in road units.
  */

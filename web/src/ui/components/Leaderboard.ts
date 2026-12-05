@@ -1,4 +1,5 @@
-import type { HeroDef } from '../../config/heroes';
+import { t } from '../../i18n';
+import { HEROES, HERO_SECTION, type HeroDef } from '../../config/heroes';
 import { button, el, heroSrc, type Component } from './dom';
 import { trophyIcon } from './icons';
 import type { LeaderEntry, UiActions, UiState } from '../types';
@@ -26,14 +27,15 @@ export class BoardTable {
     this.key = key;
     this.root.textContent = '';
     if (!rows.length) {
-      el('div', 'lb-empty', this.root, 'Ще немає рекордів — зіграй у режимі «На рекорд»!');
+      el('div', 'lb-empty', this.root, t('ui.lbEmpty'));
       return;
     }
     rows.forEach((e, i) => {
       const h = heroes.find((x) => x.id === e.heroId);
       const row = el('div', `lb-row${i === hl ? ' hl' : ''}`, this.root);
       el('span', `lb-place p${i < 3 ? i + 1 : 0} t-ink`, row, String(i + 1));
-      const disc = el('span', `r-disc lb-disc ${h?.run ? 'runner' : 'rider'}`, row);
+      const sec = h ? (HERO_SECTION[HEROES.indexOf(h)] ?? 0) : 0;
+      const disc = el('span', `r-disc lb-disc sec${sec}`, row);
       if (h) {
         const img = el('img', '', disc);
         img.src = heroSrc(h.id, 0);
@@ -57,7 +59,7 @@ export class LeaderboardPanel implements Component {
   private isOpen = false;
 
   constructor(menuRoot: HTMLElement, col: HTMLElement, private actions: UiActions) {
-    this.button = button('round-btn ui-hit', col, trophyIcon, 'Таблиця рекордів');
+    this.button = button('round-btn ui-hit', col, trophyIcon, t('ui.lbTitle'));
     this.button.addEventListener('click', () => {
       actions.uiClick();
       this.setOpen(true);
@@ -69,8 +71,8 @@ export class LeaderboardPanel implements Component {
       if (e.target === this.modal) this.close();
     });
     const card = el('div', 'lb-card glass', this.modal);
-    el('div', 'lb-title t-ink', card, 'Таблиця рекордів');
-    const x = button('lb-x ui-hit', card, '×', 'Закрити');
+    el('div', 'lb-title t-ink', card, t('ui.lbTitle'));
+    const x = button('lb-x ui-hit', card, '×', t('ui.close'));
     x.addEventListener('click', () => this.close());
     this.table = new BoardTable(card, 'lb-full', 10, true);
   }

@@ -4,8 +4,7 @@
  * Every piece of art is a "sticker": a function that draws with a {@link Pen} in its own local
  * coordinates. The origin (0, 0) is the point where the thing touches the ground; y grows DOWN, so
  * everything above the ground has negative y. 1 unit = 1 px when the thing stands at the hero's
- * depth (perspective scale 1). These are exactly the coordinates of the Godot `_d_*` / `_ob_*`
- * functions, so those can be ported number for number.
+ * depth (perspective scale 1).
  *
  * The renderer bakes each (kind, variant) once into a texture and then draws it as a sprite, so art
  * functions can be as detailed as they like: they never run per frame.
@@ -26,9 +25,9 @@ export interface ArtCtx {
   winter: boolean;
   /** Night variant (only baked for entries with `night: true`): windows lit, lamps glowing. */
   night: boolean;
-  /** Season foliage, darkest to lightest (Godot `_leaf(i)`). */
+  /** Season foliage, darkest to lightest. */
   leaf: readonly [number, number, number, number];
-  /** Season palette (Godot `_tc(key)`). */
+  /** Season palette. */
   theme: ThemeColors;
 }
 

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { button, el, replay, type Component } from './dom';
 import { starIcon } from './icons';
 import { BoardTable } from './Leaderboard';
@@ -27,14 +28,14 @@ export class GameOver implements Component {
     this.score = el('span', 'over-num t-ink', row);
     this.place = el('div', 'over-place t-ink', head);
     const btns = el('div', 'over-btns', head);
-    const again = button('over-btn again ui-hit', btns, '', 'Ще раз');
-    el('span', 't-ink', again, 'Ще раз!');
+    const again = button('over-btn again ui-hit', btns, '', t('ui.again'));
+    el('span', 't-ink', again, t('ui.againBang'));
     again.addEventListener('click', () => {
       actions.uiClick();
       actions.restart();
     });
-    const menu = button('over-btn menu ui-hit', btns, '', 'Меню');
-    el('span', 't-ink', menu, 'Меню');
+    const menu = button('over-btn home ui-hit', btns, '', t('ui.menu'));
+    el('span', 't-ink', menu, t('ui.menu'));
     menu.addEventListener('click', () => {
       actions.uiClick();
       actions.back();
@@ -51,7 +52,7 @@ export class GameOver implements Component {
     }
     if (o.newBest !== this.newBest) {
       this.newBest = o.newBest;
-      this.title.textContent = o.newBest ? 'Новий рекорд!' : 'Гру закінчено!';
+      this.title.textContent = o.newBest ? t('ui.newBest') : t('ui.gameOver');
       this.card.classList.toggle('best', o.newBest);
     }
     const sc = String(o.score);
@@ -59,7 +60,7 @@ export class GameOver implements Component {
       this.txtScore = sc;
       this.score.textContent = sc;
     }
-    const pl = o.place > 0 ? `Місце в таблиці: ${o.place}` : 'Спробуй ще раз!';
+    const pl = o.place > 0 ? t('ui.place', { n: o.place }) : t('ui.tryAgain');
     if (pl !== this.txtPlace) {
       this.txtPlace = pl;
       this.place.textContent = pl;

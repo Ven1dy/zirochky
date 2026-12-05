@@ -11,7 +11,9 @@ import { Application, ColorMatrixFilter, Container, Sprite, type ColorMatrix } f
 import type { Game } from '../core/Game';
 import type { WorldState } from '../world/WorldState';
 import { DECOR_ART, ITEM_ART } from './art/registry';
+import { QualityGovernor } from './Quality';
 import { BackdropLayer } from './layers/BackdropLayer';
+import { EventsLayer } from './layers/EventsLayer';
 import { FenceLayer } from './layers/FenceLayer';
 import { FxLayer } from './layers/FxLayer';
 import { GroundLayer } from './layers/GroundLayer';
@@ -25,6 +27,10 @@ export interface RendererOptions {
   /** Bloom + vignette (off on low-power devices or with ?lowfx). */
   fancy: boolean;
   preference: 'webgl' | 'webgpu';
+  /** Fixed render resolution (?res=1); otherwise it adapts to the device's speed. */
+  resolution?: number;
+  /** Multisampling (default on; ?aa=0 turns it off). */
+  antialias?: boolean;
 }
 
 export class GameRenderer {
@@ -38,17 +44,24 @@ export class GameRenderer {
   private ground = new GroundLayer();
   private fences = new FenceLayer();
   private objects!: ObjectsLayer;
+  private events!: EventsLayer;
   private hero = new HeroLayer();
   private fx!: FxLayer;
   private vignette = new Sprite(vignetteTexture());
   private seasonBaked = -1;
+  private quality!: QualityGovernor;
 
   async init(host: HTMLElement, opt: RendererOptions): Promise<void> {
+    this.quality = new QualityGovernor(
+      window.devicePixelRatio || 1,
+      (res) => this.app.renderer.resize(this.app.screen.width, this.app.screen.height, res),
+      opt.resolution,
+    );
     await this.app.init({
       resizeTo: window,
-      antialias: true,
+      antialias: opt.antialias ?? true,
       autoDensity: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: this.quality.resolution,
       backgroundColor: 0x46acff,
       preference: opt.preference,
       powerPreference: 'high-performance',
@@ -61,19 +74,38 @@ export class GameRenderer {
 
     const gradedBack = new Container();
     gradedBack.filters = [this.gradeA];
-    gradedBack.addChild(this.sky.clouds, this.backdrop.container, this.ground.ground);
+    this.events = new EventsLayer(this.bank);
+    gradedBack.addChild(this.sky.clouds, this.backdrop.container, this.ground.ground, this.events.under);
     const gradedFront = new Container();
     gradedFront.filters = [this.gradeB];
     gradedFront.addChild(this.fences.container, this.objects.decor);
 
     this.root.addChild(
-      this.sky.back, gradedBack, this.ground.haze, gradedFront, this.objects.items, this.ground.lights, this.hero.container,
+      this.sky.back, gradedBack, this.ground.haze, gradedFront, this.events.over, this.objects.items, this.ground.lights, this.hero.container,
     );
     this.app.stage.addChild(this.root, this.fx.container);
     if (opt.fancy) {
       this.fx.glow.filters = [new AdvancedBloomFilter({ threshold: 0.35, bloomScale: 1.1, brightness: 1, blur: 6, quality: 5 })];
       this.vignette.alpha = 0.8;
       this.app.stage.addChild(this.vignette);
+    }
+  }
+
+  private readonly stickerUrls = new Map<string, string>();
+
+  /** Sticker picture as a data URL for the DOM (album, toast); null while the art isn't available. Cached. */
+  stickerUrl(id: string): string | null {
+    const hit = this.stickerUrls.get(id);
+    if (hit) return hit;
+    const b = this.bank.get('st:' + id);
+    if (!b) return null;
+    try {
+      const url = (this.app.renderer.extract.canvas(b.tex) as HTMLCanvasElement).toDataURL('image/png');
+      this.stickerUrls.set(id, url);
+      return url;
+    } catch (err) {
+      console.error(err);
+      return null;
     }
   }
 
@@ -95,6 +127,15 @@ export class GameRenderer {
     this.app.ticker.maxFPS = fps;
   }
 
+  /** Per-frame timing for the adaptive resolution (call only while the page is visible). */
+  adapt(dtMs: number, workMs: number, fpsCap: number): void {
+    this.quality.frame(dtMs, workMs, fpsCap);
+  }
+
+  get resolution(): number {
+    return this.app.renderer.resolution;
+  }
+
   render(game: Game, dt: number): void {
     const v = game.view;
     v.resize(this.app.screen.width, this.app.screen.height);
@@ -104,8 +145,9 @@ export class GameRenderer {
       this.seasonBaked = world.themeTo;
       this.bank.setSeason(world.themeTo);
     }
-    setGrade(this.gradeA, world);
-    setGrade(this.gradeB, world);
+    const dim = game.racing ? game.race.events.dark : 0;
+    setGrade(this.gradeA, world, dim);
+    setGrade(this.gradeB, world, dim);
 
     // Fetch the highlighted hero's race sprites while still in the menu.
     if (!game.racing) void this.hero.load(game.hero);
@@ -120,6 +162,7 @@ export class GameRenderer {
     this.ground.update(f);
     this.fences.update(f);
     this.objects.update(f, game.decor.items, game.race);
+    this.events.update(f, game.race);
     this.hero.update(game);
     this.fx.update(game);
     this.vignette.width = v.w;
@@ -128,9 +171,12 @@ export class GameRenderer {
 }
 
 /** c' = (c * (1 - d) + luma * d) * mul + add, as a 5x4 colour matrix (offsets in 0..1). */
-function setGrade(f: ColorMatrixFilter, w: WorldState): void {
+function setGrade(f: ColorMatrixFilter, w: WorldState, dim = 0): void {
   const d = w.gradeDesat;
-  const [mr, mg, mb] = w.gradeMul;
+  // dim 0..1: tunnel darkness, a cool dark tint on top of the day/night grade.
+  const mr = w.gradeMul[0] * (1 - 0.5 * dim);
+  const mg = w.gradeMul[1] * (1 - 0.52 * dim);
+  const mb = w.gradeMul[2] * (1 - 0.4 * dim);
   const [ar, ag, ab] = w.gradeAdd;
   const L = [0.3 * d, 0.59 * d, 0.11 * d];
   const k = 1 - d;

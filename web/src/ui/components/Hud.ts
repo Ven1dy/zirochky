@@ -1,13 +1,17 @@
+import { t } from '../../i18n';
 import { button, el, replay, type Component } from './dom';
 import { arrowIcon, heartCrackIcon, heartGreyIcon, heartIcon, homeIcon } from './icons';
 import { Badge } from './Badge';
 import { Pedals } from './Pedals';
+import { PowerBar } from './PowerBar';
 import { Speedometer } from './Speedometer';
+import { TripBar } from './TripBar';
 import type { UiActions, UiState } from '../types';
 
 /** Race overlay: score badge, home, speedometer, pedals, steering arrows. */
 export class Hud implements Component {
   private badge: Badge;
+  private powerBar: PowerBar;
   private parts: Component[];
   private hearts: HTMLElement;
   private slots: HTMLElement[] = [];
@@ -15,19 +19,25 @@ export class Hud implements Component {
   private lives = -1;
   private hurt = -1;
   private normal: boolean | null = null;
+  private root: HTMLElement;
+  private oneTouch = false;
 
   constructor(parent: HTMLElement, actions: UiActions) {
     const root = el('div', 'hud', parent);
+    this.root = root;
     const tl = el('div', 'hud-tl', root);
-    this.badge = new Badge(tl, 'badge-live');
-    this.hearts = el('div', 'hearts', tl);
-    button('round-btn home-btn ui-hit', tl, homeIcon, 'Додому').addEventListener('click', () => {
+    // home sits left of the score badge, in one row
+    const top = el('div', 'hud-top', tl);
+    button('round-btn home-btn ui-hit', top, homeIcon, t('ui.home')).addEventListener('click', () => {
       actions.uiClick();
       actions.back();
     });
+    this.badge = new Badge(top, 'badge-live');
+    this.powerBar = new PowerBar(tl);
+    this.hearts = el('div', 'hearts', tl);
 
     const steer = (cls: string, dir: -1 | 1): void => {
-      const b = button(`steer ${cls} ui-hit`, root, arrowIcon, dir < 0 ? 'Ліворуч' : 'Праворуч');
+      const b = button(`steer ${cls} ui-hit`, root, arrowIcon, dir < 0 ? t('ui.steerLeft') : t('ui.steerRight'));
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         actions.steer(dir);
@@ -36,19 +46,25 @@ export class Hud implements Component {
     steer('steer-l', -1);
     steer('steer-r', 1);
 
-    this.parts = [new Speedometer(root), new Pedals(root, actions)];
+    this.parts = [new Speedometer(root), new Pedals(root, actions), new TripBar(root)];
   }
 
   update(s: UiState, dt: number): void {
+    if (s.settings.oneTouch !== this.oneTouch) {
+      this.oneTouch = s.settings.oneTouch;
+      this.root.classList.toggle('one-touch', this.oneTouch);
+    }
     this.badge.setValue(s.score);
     this.badge.setPop(s.scorePop);
     this.badge.setMagnet(s.magnet);
+    this.powerBar.update(s);
     this.updateHearts(s);
     for (const p of this.parts) p.update(s, dt);
   }
 
   private updateHearts(s: UiState): void {
-    const normal = s.gameMode === 'normal';
+    // A single life needs no hearts: the first crash simply ends the race.
+    const normal = s.gameMode === 'normal' && s.maxLives > 1;
     if (normal !== this.normal) {
       this.normal = normal;
       this.hearts.hidden = !normal;

@@ -4,11 +4,13 @@
  */
 
 import { Container, Graphics, Sprite, Text, TextStyle } from 'pixi.js';
+import { ShapeBatch } from '../ShapeBatch';
 import { INK } from '../../config/constants';
 import { darken, fromRgb } from '../../core/color';
 import { clamp, hash, lerp, smoothstep, TAU } from '../../core/math';
 import type { Game } from '../../core/Game';
 import { sparkleTexture } from '../softTextures';
+import { WeatherFx } from './WeatherFx';
 import type { TextureBank } from '../TextureBank';
 
 const FONT = "'Nunito Variable', 'Nunito', system-ui, sans-serif";
@@ -24,10 +26,12 @@ export class FxLayer {
   readonly container = new Container();
   /** Sparkles and glows (additive, bloom-friendly). */
   readonly glow = new Container();
-  private readonly lines = new Graphics();
+  private readonly lines = new ShapeBatch();
   private readonly flyerLayer = new Container();
   private readonly flyers: Sprite[] = [];
-  private readonly g = new Graphics();
+  private readonly g = new ShapeBatch();
+  /** Rain, splashes, fireflies. */
+  private readonly wx = new WeatherFx();
   private readonly sparks: Sprite[] = [];
   private readonly texts: Text[] = [];
   private readonly bubble = new Container();
@@ -39,10 +43,11 @@ export class FxLayer {
     this.glow.blendMode = 'add';
     this.bubbleText.anchor.set(0.5);
     this.bubble.addChild(this.bubbleBg, this.bubbleText);
-    this.container.addChild(this.lines, this.flyerLayer, this.g, this.glow, this.bubble);
+    this.container.addChild(this.lines, this.flyerLayer, this.g, this.wx.shapes, this.glow, this.wx.glow, this.bubble);
   }
 
   update(game: Game): void {
+    this.wx.update(game);
     const fx = game.fx;
     const racing = game.racing;
     this.drawSpeedLines(game);
@@ -73,7 +78,7 @@ export class FxLayer {
     }
     for (let i = n; i < this.flyers.length; i++) this.flyers[i].visible = false;
 
-    // Debris, confetti, weather (one Graphics).
+    // Debris, confetti, weather (one ShapeBatch).
     const g = this.g;
     g.clear();
     for (const d of fx.debris) {
@@ -100,7 +105,7 @@ export class FxLayer {
       const by = ax * 0.5;
       g.poly([p.x + ax + bx, p.y + ay + by, p.x - ax + bx, p.y - ay + by, p.x - ax - bx, p.y - ay - by, p.x + ax - bx, p.y + ay - by]).fill({ color: p.col, alpha: a });
     }
-    if (racing) {
+    if (racing && game.race.events.dark < 0.5) {
       for (const w of fx.weather) {
         if (w.kind === 'snow') {
           g.circle(w.x, w.y, w.r + 2.5).fill({ color: 0xbfdbff, alpha: 0.35 });
@@ -185,7 +190,7 @@ export class FxLayer {
     const l = this.lines;
     l.clear();
     if (!game.racing) return;
-    const k = smoothstep(0.3, 1, game.race.speed01());
+    const k = Math.max(smoothstep(0.3, 1, game.race.speed01()), game.race.powers.turboK);
     if (k <= 0.01) return;
     const v = game.view;
     const vx = v.tipX;
@@ -212,7 +217,7 @@ export class FxLayer {
 }
 
 /** A leaf: ellipse rx = r, ry = r / 2, turned by rot, with a darker rim. */
-function leaf(g: Graphics, x: number, y: number, r: number, rot: number, col: number): void {
+function leaf(g: ShapeBatch, x: number, y: number, r: number, rot: number, col: number): void {
   const pts: number[] = [];
   const pts2: number[] = [];
   const c = Math.cos(rot);

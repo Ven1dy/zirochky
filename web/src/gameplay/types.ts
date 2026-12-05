@@ -1,7 +1,21 @@
 import type { MoveMode, ObstacleKind } from '../config/biomes';
 
+/**
+ * star / rainbow — classic. sticker — a rare album find (id = sticker id, config/stickers.ts).
+ * shield / grow — power-up items floating like stars. turbo / ramp — flat road fixtures you drive over.
+ */
+export type PickupKind = 'star' | 'rainbow' | 'sticker' | 'shield' | 'grow' | 'turbo' | 'ramp';
+
 export interface Pickup {
-  kind: 'star' | 'rainbow';
+  kind: PickupKind;
+  /** Sticker id (kind 'sticker'). */
+  id?: string;
+  /** Height above its normal spot (units, star rain): > 30 = still falling, can't be collected yet. */
+  fall?: number;
+  /** Fall speed (units/s) for star rain. */
+  vy?: number;
+  /** Star pattern id (gameplay/Patterns.ts) this star belongs to. */
+  pat?: number;
   lane: number;
   /** Road position (units); distance ahead = roadY - race.road. */
   roadY: number;

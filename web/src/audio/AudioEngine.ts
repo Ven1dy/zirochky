@@ -1,9 +1,13 @@
 import { AUDIO_FILES } from './types';
+import { SR as HIT_RATE } from './dsp';
+import { type HitSfx } from './hits';
+import { VOICE_RATE } from './voices';
+import { runSynthJob, VOICE_TAKES, warmJobs } from './synth';
+import type { SynthReply } from './synth.worker';
 import type { GameAudio, MusicScene, SfxName } from './types';
 
 /**
- * Web Audio port of the synthesised sounds in scripts/game.gd:
- * _make_sounds, _make_music, _wav, _voice, _ob_init, _ob_tone, _ob_play.
+ * Synthesised sounds, music and voice on Web Audio.
  * Everything is synthesised at unlock time and is always available. After unlock, optional recorded
  * files from public/audio/ (see AUDIO_FILES) are fetched in the background and replace the synth
  * versions once decoded; a missing or broken file silently keeps the synth one.
@@ -11,8 +15,11 @@ import type { GameAudio, MusicScene, SfxName } from './types';
 
 /** Crossfade length between music tracks, seconds. */
 const FADE = 0.8;
-/** Recorded music is mastered loud: keep it well under the SFX and hero voices. */
-const REC_MUSIC_GAIN = 0.33;
+/**
+ * Recorded music is mastered loud: keep it well under the SFX and hero voices. Per track, so both
+ * themes sit at the same loudness (about 11 dB under the main effects).
+ */
+const REC_MUSIC_GAIN = { menu: 0.3, race: 0.36 } as const;
 /** Synth music level (the original -13 dB). */
 const SYNTH_MUSIC_GAIN = Math.pow(10, -13 / 20);
 /** The game-over bed is the menu theme at this fraction of its volume. */
@@ -21,30 +28,41 @@ const OVER_FACTOR = 0.45;
 const CUT = 0.03;
 /** swish and click share one playback slot so they overlap-cut each other. */
 const UI_KEY = 'ui';
+/**
+ * Level of each recorded file from public/audio/, dB. Replaces the synth sound's level once the file
+ * is decoded. Set by measuring each file so the effects sit together: rewards are the loudest, frequent
+ * sounds (collect, swish, click) a few dB softer so they never tire the ear.
+ */
+const FILE_DB: Partial<Record<SfxName, number>> = {
+  record: -4, hurt: -4, cheer: -2, gameover: -4, click: -10, swish: -5, collect: -5,
+};
 
 const RATE = 22050;
 const TAU = Math.PI * 2;
 const VOICE_KEY = 'voice';
+/** Obstacle hits are loudness-matched to the hero voices; this sits them just under. */
+const HIT_DB = -2;
+/** Random playback-rate spread per hit, so the same obstacle never sounds exactly the same twice. */
+const HIT_DETUNE = 0.05;
 
-/** Godot volume_db to linear gain. */
+/** Decibels to linear gain. */
 const dbToGain = (db: number): number => Math.pow(10, db / 20);
 
 /**
- * Godot stores samples as signed 16-bit ints (truncated toward zero).
- * Quantise the same way so the output matches the original sample values.
+ * Quantise to signed 16-bit (truncated toward zero), as in a 16-bit WAV.
  */
 const quant = (x: number): number => Math.trunc(Math.max(-1, Math.min(1, x)) * 32767) / 32767;
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
-/** MIDI-style note number to Hz, as used by _make_music. */
+/** MIDI-style note number to Hz, as used by the music. */
 const midiHz = (m: number): number => 440 * Math.pow(2, (m - 69) / 12);
 
 // ---------------------------------------------------------------------------
 // Synthesis (pure, returns raw mono samples at RATE)
 // ---------------------------------------------------------------------------
 
-/** Port of _wav: notes spread evenly over the duration, sine-window envelope per note. */
+/** Notes spread evenly over the duration, sine-window envelope per note. */
 function synthWav(freqs: readonly number[], duration: number, volume: number, harm = 0): Float32Array {
   const frames = Math.trunc(RATE * duration);
   const out = new Float32Array(frames);
@@ -61,40 +79,7 @@ function synthWav(freqs: readonly number[], duration: number, volume: number, ha
   return out;
 }
 
-/** Each part: [freq from, freq to, seconds, buzz (harm), noise, vibrato]; freq 0 = a short rest. */
-type Part = readonly [number, number, number, number, number, number];
-
-/** Port of _ob_tone: glide, buzz waveshape, smoothed noise, vibrato and attack/release envelope. */
-function synthObstacle(parts: readonly Part[], vol: number): Float32Array {
-  let total = 0;
-  for (const p of parts) total += p[2];
-  const frames = Math.trunc(RATE * total) + 1;
-  const out = new Float32Array(frames);
-  let ph = 0;
-  let nz = 0;
-  let idx = 0;
-  for (const [f0, f1, secs, harm, noise, vib] of parts) {
-    const n = Math.trunc(RATE * secs);
-    for (let j = 0; j < n; j++) {
-      const u = j / n;
-      let s = 0;
-      if (f0 > 0) {
-        const f = f0 * Math.pow(f1 / f0, u) * (1 + vib * Math.sin((TAU * 24 * j) / RATE));
-        ph += (TAU * f) / RATE;
-        const w = Math.sin(ph);
-        s = (w + harm * (0.5 * Math.sign(w) + 0.3 * Math.sin(ph * 2))) / (1 + harm);
-        nz = lerp(nz, Math.random() * 2 - 1, 0.35);
-        s = lerp(s, nz * 1.6, noise);
-        s *= Math.min(1, u / 0.08) * Math.min(1, (1 - u) / 0.4);
-      }
-      if (idx < frames) out[idx] = quant(s * vol);
-      idx++;
-    }
-  }
-  return out;
-}
-
-/** Port of _make_music: 8-bar melody over a triangle bass, 0.22 s steps, one loop. */
+/** Music: 8-bar melody over a triangle bass, 0.22 s steps, one loop. */
 const MEL: readonly number[] = [
   72, 76, 79, 76, 77, 81, 79, -1,
   76, 79, 84, 79, 81, 79, 76, -1,
@@ -129,12 +114,11 @@ function synthMusic(): Float32Array {
 }
 
 // ---------------------------------------------------------------------------
-// Sound definitions (values copied from game.gd)
+// Sound definitions
 // ---------------------------------------------------------------------------
 
 type GameSfxName = 'collect' | 'bump' | 'cheer' | 'rainbow';
-type UiSfxName = 'hurt' | 'gameover' | 'record' | 'go' | 'click' | 'swish';
-type ObstacleSfxName = Exclude<SfxName, GameSfxName | UiSfxName>;
+type UiSfxName = 'hurt' | 'gameover' | 'record' | 'click' | 'swish';
 
 /** One additive note: linear pitch glide f -> f1 over dur, attack 4 ms, exponential decay. */
 interface Ev {
@@ -193,15 +177,6 @@ function synthRecord(): Float32Array {
   return synthEvents(2, ev);
 }
 
-/** Two quick rising blips and a ding. */
-const synthGo = (): Float32Array =>
-  synthEvents(0.9, [
-    { t: 0, f: 660, dur: 0.09, amp: 0.25, decay: 4, harm: 0.2 },
-    { t: 0.16, f: 880, dur: 0.09, amp: 0.25, decay: 4, harm: 0.2 },
-    { t: 0.34, f: 1320, dur: 0.5, amp: 0.28, decay: 6, harm: 0.3 },
-    { t: 0.34, f: 2640, dur: 0.3, amp: 0.06, decay: 10 },
-  ]);
-
 /** Tiny soft pop. */
 const synthClick = (): Float32Array =>
   synthEvents(0.06, [{ t: 0, f: 900, f1: 500, dur: 0.05, amp: 0.35, decay: 50 }]);
@@ -224,7 +199,6 @@ const UI_SYNTH: Record<UiSfxName, { readonly make: () => Float32Array; readonly 
   hurt: { make: synthHurt, db: -3 },
   gameover: { make: synthGameOver, db: -4 },
   record: { make: synthRecord, db: -3 },
-  go: { make: synthGo, db: -3 },
   click: { make: synthClick, db: -8 },
   swish: { make: synthSwish, db: -10 },
 };
@@ -237,31 +211,12 @@ interface GameTone {
   readonly db: number;
 }
 
-/** _make_sounds: collect, bump, cheer, rainbow. */
+/** Main sounds: collect, bump, cheer, rainbow. */
 const GAME_SFX: Record<GameSfxName, GameTone> = {
-  collect: { notes: [523.25, 659.25, 783.99], dur: 0.32, vol: 0.22, harm: 0, db: -2 },
-  bump: { notes: [196.0, 146.83], dur: 0.2, vol: 0.16, harm: 0, db: -4 },
+  collect: { notes: [523.25, 659.25, 783.99], dur: 0.32, vol: 0.22, harm: 0, db: 0 },
+  bump: { notes: [196.0, 146.83], dur: 0.2, vol: 0.16, harm: 0, db: 3 },
   cheer: { notes: [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5], dur: 0.9, vol: 0.24, harm: 0.3, db: -2 },
-  rainbow: { notes: [784.0, 988.0, 1175.0, 1568.0, 1319.0, 1568.0], dur: 0.5, vol: 0.2, harm: 0.2, db: -3 },
-};
-
-const REST: Part = [0, 0, 0.05, 0, 0, 0];
-
-/** _ob_init: obstacle reaction sounds, all played at volume_db -3. */
-const OB_DEFS: Record<ObstacleSfxName, { readonly parts: readonly Part[]; readonly vol: number }> = {
-  splash: { parts: [[1000, 220, 0.3, 0, 0.5, 0]], vol: 0.42 },
-  boing: { parts: [[170, 520, 0.1, 0.3, 0, 0], [520, 260, 0.25, 0.3, 0, 0.05]], vol: 0.34 },
-  quack: { parts: [[640, 440, 0.1, 1.2, 0.1, 0], REST, [620, 420, 0.12, 1.2, 0.1, 0]], vol: 0.24 },
-  honk: {
-    parts: [[380, 320, 0.11, 1.4, 0.06, 0], REST, [400, 330, 0.11, 1.4, 0.06, 0], REST, [420, 330, 0.15, 1.4, 0.06, 0]],
-    vol: 0.22,
-  },
-  baa: { parts: [[330, 290, 0.5, 0.7, 0.03, 0.06]], vol: 0.28 },
-  meh: { parts: [[460, 400, 0.42, 0.7, 0.03, 0.08]], vol: 0.26 },
-  oink: { parts: [[210, 140, 0.12, 1.6, 0.18, 0], REST, [200, 130, 0.14, 1.6, 0.18, 0]], vol: 0.3 },
-  pop: { parts: [[1500, 500, 0.06, 0, 0.75, 0], REST, [1400, 500, 0.06, 0, 0.75, 0]], vol: 0.42 },
-  rustle: { parts: [[1800, 1800, 0.32, 0, 0.92, 0.25]], vol: 0.22 },
-  puff: { parts: [[600, 200, 0.25, 0, 0.8, 0]], vol: 0.32 },
+  rainbow: { notes: [784.0, 988.0, 1175.0, 1568.0, 1319.0, 1568.0], dur: 0.5, vol: 0.2, harm: 0.2, db: 0 },
 };
 
 interface Sfx {
@@ -269,8 +224,8 @@ interface Sfx {
   readonly gain: GainNode;
 }
 
-function toBuffer(ctx: AudioContext, data: Float32Array): AudioBuffer {
-  const buf = ctx.createBuffer(1, Math.max(1, data.length), RATE);
+function toBuffer(ctx: AudioContext, data: Float32Array, rate = RATE): AudioBuffer {
+  const buf = ctx.createBuffer(1, Math.max(1, data.length), rate);
   buf.getChannelData(0).set(data);
   return buf;
 }
@@ -293,8 +248,14 @@ interface Playing {
   readonly fade: GainNode | null;
 }
 
+/** Slider position 0..1 to gain: squared, so the slider feels even to the ear. */
+const volGain = (v: number): number => Math.max(0, Math.min(1, v)) ** 2;
+
 export class AudioEngine implements GameAudio {
   private musicOn: boolean;
+  private sfxOn = true;
+  private musicVol = 1;
+  private sfxVol = 1;
   /** Set by setSuspended(true) (tab hidden); unlock() must not resume while this is set. */
   private hidden = false;
   /** Remembered even before unlock; setScene is called every frame. */
@@ -305,16 +266,27 @@ export class AudioEngine implements GameAudio {
   /** Decoded recorded effects; they take precedence over the synth buffers. */
   private recSfx = new Map<SfxName, AudioBuffer>();
   private recMusic = new Map<TrackId, AudioBuffer>();
+  /** Recorded tracks that failed to load: only these fall back to the synth loop. */
+  private musicMissing = new Set<TrackId>();
   private loadStarted = false;
   private voiceGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
+  /** Everything but the music (effects, hits, extras, ambience, voices) goes through here. */
+  private sfxBus: GainNode | null = null;
   private musicBuf: AudioBuffer | null = null;
   /** The track that is currently (fading) in. */
   private music: MusicNode | null = null;
   /** Every live music source including ones fading out. */
   private musicAll = new Set<MusicNode>();
-  private voiceCache = new Map<string, AudioBuffer>();
-  /** Last source per Godot "player" key (one per sound name, plus one for the voice). */
+  private voiceCache = new Map<string, AudioBuffer[]>();
+  private worker: Worker | null = null;
+  private hitGain: GainNode | null = null;
+  private hitCache = new Map<HitSfx, AudioBuffer>();
+  /** Extra feature sounds (audio/extra), rendered lazily; null = unknown id. */
+  private extraCache = new Map<string, AudioBuffer | null>();
+  /** The looping ambience bed (see ambience()). */
+  private amb: { id: string; src: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
+  /** Last source per player key (one per sound name, plus one for the voice). */
   private playing = new Map<string, Playing>();
 
   constructor(musicOn: boolean) {
@@ -332,6 +304,7 @@ export class AudioEngine implements GameAudio {
     if (!this.loadStarted) {
       this.loadStarted = true;
       void this.loadRecorded(ctx);
+      this.startWarm();
     }
   }
 
@@ -342,20 +315,114 @@ export class AudioEngine implements GameAudio {
     this.oneShot(ui ? UI_KEY : name, this.recSfx.get(name) ?? s.buf, s.gain, ui);
   }
 
-  voice(id: string, notes: readonly number[], dur: number): void {
-    if (!this.ctx || !this.voiceGain || notes.length === 0) return;
-    let buf = this.voiceCache.get(id);
+  hit(name: HitSfx): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.hitGain) return;
+    let buf = this.hitCache.get(name);
     if (!buf) {
-      buf = toBuffer(this.ctx, synthWav(notes, dur, 0.3, 0.4));
-      this.voiceCache.set(id, buf);
+      buf = toBuffer(ctx, runSynthJob({ kind: 'hit', id: name }) ?? new Float32Array(1), HIT_RATE);
+      this.hitCache.set(name, buf);
     }
-    this.oneShot(VOICE_KEY, buf, this.voiceGain);
+    this.oneShot(`hit:${name}`, buf, this.hitGain, false, 1 + (Math.random() * 2 - 1) * HIT_DETUNE);
   }
+
+  fx(name: string, opts: { rate?: number; detune?: number; own?: boolean } = {}): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.hitGain) return;
+    let buf = this.extraCache.get(name);
+    if (buf === undefined) {
+      const data = runSynthJob({ kind: 'extra', id: name });
+      buf = data ? toBuffer(ctx, data, HIT_RATE) : null;
+      this.extraCache.set(name, buf);
+    }
+    if (!buf) return;
+    const rate = (opts.rate ?? 1) * (1 + (Math.random() * 2 - 1) * (opts.detune ?? HIT_DETUNE));
+    this.oneShot(opts.own ? `fx:${name}:${Math.random()}` : `fx:${name}`, buf, this.hitGain, false, rate);
+  }
+
+  ambience(id: string | null, gain = 1): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.hitGain) return;
+    const want = id && gain > 0.001 ? id : null;
+    const cur = this.amb;
+    if (cur && cur.id !== want) {
+      // Fade the old bed out and drop it.
+      cur.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.4);
+      cur.src.stop(ctx.currentTime + 2);
+      this.amb = null;
+    }
+    if (!want) return;
+    if (!this.amb) {
+      let buf = this.extraCache.get(want);
+      if (buf === undefined) {
+        const data = runSynthJob({ kind: 'extra', id: want });
+        buf = data ? toBuffer(ctx, data, HIT_RATE) : null;
+        this.extraCache.set(want, buf);
+      }
+      if (!buf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(this.hitGain);
+      src.start();
+      this.amb = { id: want, src, gain: g, level: -1 };
+    }
+    const a = this.amb;
+    if (Math.abs(a.level - gain) > 0.01) {
+      a.level = gain;
+      a.gain.gain.setTargetAtTime(gain, ctx.currentTime, 0.4);
+    }
+  }
+
+  voice(id: string, notes: readonly number[], dur: number): void {
+    if (!this.ctx || !this.voiceGain) return;
+    let takes = this.voiceCache.get(id);
+    if (!takes) {
+      const rendered = runSynthJob({ kind: 'voice', id });
+      if (rendered) takes = [toBuffer(this.ctx, rendered, VOICE_RATE)];
+      else if (notes.length > 0) takes = [toBuffer(this.ctx, synthWav(notes, dur, 0.3, 0.4))];
+      else return;
+      this.voiceCache.set(id, takes);
+    }
+    const buf = takes[Math.floor(Math.random() * takes.length)];
+    if (buf) this.oneShot(VOICE_KEY, buf, this.voiceGain);
+  }
+
 
   setMusic(on: boolean): void {
     this.musicOn = on;
     if (on) this.refreshMusic();
     else this.stopMusic();
+  }
+
+  setSfx(on: boolean): void {
+    this.sfxOn = on;
+    if (!on) {
+      for (const p of this.playing.values()) p.src.stop();
+      this.playing.clear();
+    }
+    this.applyBus(this.sfxBus, on ? volGain(this.sfxVol) : 0);
+  }
+
+  setMusicVolume(v: number): void {
+    this.musicVol = v;
+    this.applyBus(this.musicBus, volGain(v));
+  }
+
+  setSfxVolume(v: number): void {
+    this.sfxVol = v;
+    this.applyBus(this.sfxBus, this.sfxOn ? volGain(v) : 0);
+  }
+
+  /** Short smoothing, so dragging a slider never clicks. */
+  private applyBus(bus: GainNode | null, gain: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !bus) return;
+    bus.gain.cancelScheduledValues(ctx.currentTime);
+    bus.gain.setTargetAtTime(gain, ctx.currentTime, 0.03);
   }
 
   setScene(scene: MusicScene): void {
@@ -392,32 +459,37 @@ export class AudioEngine implements GameAudio {
       master.connect(comp);
       comp.connect(c.destination);
 
+      const sfxBus = c.createGain();
+      sfxBus.gain.value = this.sfxOn ? volGain(this.sfxVol) : 0;
+      sfxBus.connect(master);
+
       const sfx = new Map<SfxName, Sfx>();
       const addSfx = (name: SfxName, buf: AudioBuffer, db: number): void => {
         const gain = c.createGain();
         gain.gain.value = dbToGain(db);
-        gain.connect(master);
+        gain.connect(sfxBus);
         sfx.set(name, { buf, gain });
       };
       for (const name of Object.keys(GAME_SFX) as GameSfxName[]) {
         const t = GAME_SFX[name];
         addSfx(name, toBuffer(c, synthWav(t.notes, t.dur, t.vol, t.harm)), t.db);
       }
-      for (const name of Object.keys(OB_DEFS) as ObstacleSfxName[]) {
-        const d = OB_DEFS[name];
-        addSfx(name, toBuffer(c, synthObstacle(d.parts, d.vol)), -3);
-      }
       for (const name of Object.keys(UI_SYNTH) as UiSfxName[]) {
         const d = UI_SYNTH[name];
         addSfx(name, toBuffer(c, d.make()), d.db);
       }
 
+      const hitGain = c.createGain();
+      hitGain.gain.value = dbToGain(HIT_DB);
+      hitGain.connect(sfxBus);
+
       const voiceGain = c.createGain();
       voiceGain.gain.value = dbToGain(-1);
-      voiceGain.connect(master);
+      voiceGain.connect(sfxBus);
 
-      // Level lives on each track's own gain node, so the bus stays at unity.
+      // Track level lives on each track's own gain node; the bus carries only the player's volume.
       const musicBus = c.createGain();
+      musicBus.gain.value = volGain(this.musicVol);
       musicBus.connect(master);
 
       const musicBuf = toBuffer(c, synthMusic());
@@ -425,7 +497,9 @@ export class AudioEngine implements GameAudio {
       // Commit only once everything above succeeded.
       this.sfx = sfx;
       this.voiceGain = voiceGain;
+      this.hitGain = hitGain;
       this.musicBus = musicBus;
+      this.sfxBus = sfxBus;
       this.musicBuf = musicBuf;
       this.ctx = c;
     } catch {
@@ -436,8 +510,9 @@ export class AudioEngine implements GameAudio {
   }
 
   /**
-   * Background loading, strictly sequential and never throwing: effects first, then the current
-   * scene's track, then the other one. Anything missing/undecodable keeps its synth version.
+   * Background loading, strictly sequential and never throwing: the current scene's track first (the
+   * menu stays silent until it is ready), then the effects, then the other track. Anything
+   * missing/undecodable keeps its synth version.
    */
   private async loadRecorded(ctx: AudioContext): Promise<void> {
     const base = import.meta.env.BASE_URL;
@@ -452,26 +527,73 @@ export class AudioEngine implements GameAudio {
         return null;
       }
     };
+    const loadTrack = async (id: 'menu' | 'race'): Promise<void> => {
+      const buf = await fetchBuf(AUDIO_FILES.music[id]);
+      if (buf) this.recMusic.set(id, buf);
+      else this.musicMissing.add(id);
+      this.refreshMusic(); // starts the track if the scene wants it (or the synth loop if it failed)
+    };
+    const first = this.scene === 'race' ? 'race' : 'menu';
+    await loadTrack(first);
     for (const [name, file] of Object.entries(AUDIO_FILES.sfx) as [SfxName, string][]) {
       const buf = await fetchBuf(file);
-      if (buf) this.recSfx.set(name, buf);
-    }
-    const first: TrackId = this.scene === 'race' ? 'race' : 'menu';
-    const order: TrackId[] = first === 'race' ? ['race', 'menu'] : ['menu', 'race'];
-    for (const id of order) {
-      const buf = await fetchBuf(AUDIO_FILES.music[id as 'menu' | 'race']);
       if (buf) {
-        this.recMusic.set(id, buf);
-        this.refreshMusic(); // crossfades from synth if this is the track the scene wants
+        this.recSfx.set(name, buf);
+        const level = FILE_DB[name];
+        const s = this.sfx.get(name);
+        if (s && level !== undefined) s.gain.gain.value = dbToGain(level);
       }
     }
+    await loadTrack(first === 'race' ? 'menu' : 'race');
     if (missing > 0) console.info(`audio: ${missing} recorded file(s) unavailable, using synth sounds`);
   }
 
-  /** Port of AudioStreamPlayer.play(): restarts the player, so the previous source with the same key stops. */
-  private oneShot(key: string, buf: AudioBuffer, out: AudioNode, soft = false): void {
+  /**
+   * Pre-renders voices, hits and extra sounds (rain, weather, events...) in a Web Worker so the main
+   * thread only wraps the transferred samples. If the worker is unavailable the sounds are simply
+   * synthesised on first use (the synchronous path in voice/hit/fx/ambience), so nothing goes silent.
+   */
+  private startWarm(): void {
+    try {
+      const w = new Worker(new URL('./synth.worker.ts', import.meta.url), { type: 'module' });
+      this.worker = w;
+      w.onmessage = (e: MessageEvent<SynthReply>) => this.onSynth(e.data);
+      w.onerror = () => this.stopWorker();
+      w.postMessage(warmJobs());
+    } catch {
+      this.stopWorker();
+    }
+  }
+
+  private stopWorker(): void {
+    this.worker?.terminate();
+    this.worker = null;
+  }
+
+  private onSynth(r: SynthReply): void {
+    if (r.done) {
+      this.stopWorker();
+      return;
+    }
     const ctx = this.ctx;
     if (!ctx) return;
+    if (r.kind === 'voice') {
+      if (!r.data) return;
+      const takes = this.voiceCache.get(r.id) ?? [];
+      if (takes.length >= VOICE_TAKES) return;
+      takes.push(toBuffer(ctx, r.data, VOICE_RATE));
+      this.voiceCache.set(r.id, takes);
+    } else if (r.kind === 'hit') {
+      if (r.data && !this.hitCache.has(r.id as HitSfx)) this.hitCache.set(r.id as HitSfx, toBuffer(ctx, r.data, HIT_RATE));
+    } else if (!this.extraCache.has(r.id)) {
+      this.extraCache.set(r.id, r.data ? toBuffer(ctx, r.data, HIT_RATE) : null);
+    }
+  }
+
+  /** Restarts the player, so the previous source with the same key stops. */
+  private oneShot(key: string, buf: AudioBuffer, out: AudioNode, soft = false, rate = 1): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.sfxOn) return;
     const now = ctx.currentTime;
     const prev = this.playing.get(key);
     if (prev) {
@@ -490,6 +612,7 @@ export class AudioEngine implements GameAudio {
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = rate;
     let fade: GainNode | null = null;
     if (soft) {
       fade = ctx.createGain();
@@ -510,14 +633,19 @@ export class AudioEngine implements GameAudio {
     src.start();
   }
 
-  /** Which track the current scene wants: the recorded one if decoded, else the synth loop. */
-  private wantedTrack(): TrackId {
+  /**
+   * Which track the current scene wants: the recorded one if decoded, the synth loop only if that file
+   * failed to load, and null (silence) while it is still loading — so the game never opens with the
+   * synth tune that is then crossfaded away.
+   */
+  private wantedTrack(): TrackId | null {
     const id: TrackId = this.scene === 'race' ? 'race' : 'menu';
-    return this.recMusic.has(id) ? id : 'synth';
+    if (this.recMusic.has(id)) return id;
+    return this.musicMissing.has(id) ? 'synth' : null;
   }
 
   private trackGain(id: TrackId): number {
-    return (id === 'synth' ? SYNTH_MUSIC_GAIN : REC_MUSIC_GAIN) * (this.scene === 'over' ? OVER_FACTOR : 1);
+    return (id === 'synth' ? SYNTH_MUSIC_GAIN : REC_MUSIC_GAIN[id]) * (this.scene === 'over' ? OVER_FACTOR : 1);
   }
 
   /** Brings the playing music in line with scene/loaded files/on-off: ramps volume or crossfades. */
@@ -525,9 +653,15 @@ export class AudioEngine implements GameAudio {
     const ctx = this.ctx;
     if (!ctx || !this.musicOn || !this.musicBus) return;
     const want = this.wantedTrack();
-    const target = this.trackGain(want);
     const now = ctx.currentTime;
     const cur = this.music;
+    if (want === null) {
+      // The scene's track is still loading: let the old one fade away, start the new one on arrival.
+      if (cur) this.fadeOut(cur, now);
+      this.music = null;
+      return;
+    }
+    const target = this.trackGain(want);
     if (cur && cur.id === want) {
       const g = cur.gain.gain;
       g.cancelScheduledValues(now);

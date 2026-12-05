@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { button, el, type Component } from './dom';
 import { brakeIcon, gasIcon } from './icons';
 import type { UiActions, UiState } from '../types';
@@ -12,8 +13,8 @@ export class Pedals implements Component {
 
   constructor(parent: HTMLElement, private actions: UiActions) {
     const col = el('div', 'pedals', parent);
-    this.gasBtn = button('pedal pedal-gas ui-hit', col, gasIcon, 'Газ');
-    this.brakeBtn = button('pedal pedal-brake ui-hit', col, brakeIcon, 'Гальмо');
+    this.gasBtn = button('pedal pedal-gas ui-hit', col, gasIcon, t('ui.gas'));
+    this.brakeBtn = button('pedal pedal-brake ui-hit', col, brakeIcon, t('ui.brake'));
     this.bind(this.gasBtn, 1);
     this.bind(this.brakeBtn, -1);
   }

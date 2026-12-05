@@ -1,6 +1,6 @@
 /**
  * Road obstacles, part A: puddle, ball, molehill, log, hedgehog, hedgeball, leaves, rock, goat, ducks,
- * ring, geese, plus the flyer pieces knocked into the air. Ported from Godot `_ob_*` in game.gd.
+ * ring, geese, plus the flyer pieces knocked into the air.
  * Origin = ground contact point; animals face right (+x).
  */
 
@@ -12,7 +12,7 @@ const PI = Math.PI;
 const INK_W = 3.6;
 const WHITE = 0xffffff;
 
-/** Godot Color.darkened(amount). */
+/** Darken a colour by mixing it with black. */
 function darken(c: number, a: number): number {
   const k = 1 - a;
   const r = Math.round(((c >> 16) & 255) * k);
@@ -117,7 +117,7 @@ class TPen implements Pen {
   }
 }
 
-// --- shared shapes (Godot _ob_build_shapes) -------------------------------------------------
+// --- shared shapes ----------------------------------------------------------------------
 const MOUND = arcPts(0, 2, 46, 34, PI, TAU, 13);
 const PILE = arcPts(0, 2, 46, 32, PI, TAU, 13);
 const SPIKES = arcPts(0, -2, 41.4, 36, PI, TAU, 19, 28 / 36);
@@ -431,7 +431,7 @@ function goat(p: Pen, sv: number, bobAmt: number): void {
   p.oval(-10, -37 + bob, 14, 2.6, WHITE, 0.4);
 }
 
-/** st = foot stride (-1..1) times the Godot amplitude is applied inside. */
+/** st = foot stride (-1..1); the amplitude is applied inside. */
 function duck(p: Pen, st: number): void {
   const s = st * 4;
   const orange = 0xff9f1c;

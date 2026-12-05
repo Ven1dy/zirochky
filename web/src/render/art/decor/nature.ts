@@ -1,4 +1,4 @@
-/** Roadside nature stickers: trees, plants, rocks, critters and farm animals (ported from game.gd `_d_*`). */
+/** Roadside nature stickers: trees, plants, rocks, critters and farm animals. */
 
 import { TAU } from '../../../core/math';
 import { EYE, SNOW } from '../Pen';
@@ -16,7 +16,7 @@ const lighten = (c: number, t: number): number => mix(c, 0xffffff, t);
 const grass = (c: ArtCtx): number => mix(c.theme.verge, 0x3d9a4c, 0.4);
 const SHADE = 0x1e2a50;
 
-/** Godot _snowtop */
+/** Snow cap on top of a shape. */
 function snowtop(p: Pen, x: number, y: number, r: number): void {
   p.oval(x, y - r * 0.45, r * 0.82, r * 0.48, SNOW);
 }

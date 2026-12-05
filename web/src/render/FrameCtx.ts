@@ -1,5 +1,6 @@
 /** What every render layer gets each frame. Layers read it; they never change game state. */
 
+import type { HonkReact } from '../world/HonkReact';
 import type { View } from '../world/View';
 import type { WorldState } from '../world/WorldState';
 import type { FenceSpan, Placed } from '../world/types';
@@ -16,6 +17,8 @@ export interface FrameCtx {
   run: boolean;
   /** Racing (false in the menu). */
   racing: boolean;
+  /** Honk replies: hop / flutter offsets of animals and people. */
+  honk: HonkReact;
   /** Hero ground position in screen px. */
   heroX: number;
   heroY: number;

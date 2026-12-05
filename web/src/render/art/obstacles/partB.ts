@@ -1,4 +1,4 @@
-/** Farm / town obstacles (Godot `_draw_ob` compositions and `_ob_*` flyers). Origin = ground point, animals face right. */
+/** Farm / town obstacles and their flyer pieces. Origin = ground point, animals face right. */
 
 import { TAU } from '../../../core/math';
 import { EYE, TIRE, type Pen } from '../Pen';
@@ -17,7 +17,7 @@ function mix(a: number, b: number, k: number): number {
 const lighten = (c: number, k: number) => mix(c, 0xffffff, k);
 const darken = (c: number, k: number) => mix(c, 0x000000, k);
 
-/** A pen that moves everything by (dx, dy): lets pieces be composed like the Godot `_sticker(..., pos)` calls. */
+/** A pen that moves everything by (dx, dy): lets pieces be composed at an offset. */
 class Shift implements Pen {
   constructor(private readonly p: Pen, private readonly dx: number, private readonly dy: number) {}
   get inkPass() { return this.p.inkPass; }
@@ -244,7 +244,7 @@ function block(p: Pen, ci: number): void {
   p.rrect(-14, -28, 28, 28, 5, col);
   if (p.inkPass) return;
   p.rrect(-10, -24, 20, 20, 3, lighten(col, 0.3));
-  // little emblem instead of the Godot letter
+  // little emblem
   if (ci % 4 === 0) p.star(0, -14, 6, 0.5, darken(col, 0.35));
   else if (ci % 4 === 1) p.c(0, -14, 5, darken(col, 0.35));
   else if (ci % 4 === 2) p.poly([-5, -10, 5, -10, 0, -19], darken(col, 0.35));

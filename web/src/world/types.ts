@@ -20,6 +20,10 @@ export interface Placed {
   biome: number;
   /** Out in the distance (off > 1300): may use a coarser texture. */
   far?: boolean;
+  /** Extra flat sideways shift (centred things, e.g. viaduct pieces and the train). */
+  dx?: number;
+  /** Art variant (e.g. a cyclist seen from the front or the back). */
+  variant?: number;
 }
 
 export type FenceKind = 'picket' | 'rail' | 'guard' | 'bridge' | 'hedge';

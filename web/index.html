@@ -15,6 +15,22 @@
     <div id="stage"></div>
     <div id="ui"></div>
     <div id="splash"><span><span class="star">⭐</span> Зірочки</span></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script>
+      // «Почати спочатку» (Settings.ts): its soft white flash covers the reload; main.ts fades it out.
+      try {
+        if (sessionStorage.getItem('zr-flash')) {
+          sessionStorage.removeItem('zr-flash');
+          var f = document.createElement('div');
+          f.id = 'reset-flash';
+          f.style.cssText =
+            'position:fixed;inset:0;z-index:1000;pointer-events:none;' +
+            'background:radial-gradient(circle at 50% 45%,#fff 0%,#fffdf6 45%,#fff1cf 100%);' +
+            'transition:opacity 1.4s ease-out;';
+          document.body.appendChild(f);
+        }
+      } catch (e) {}
+    </script>
+    <!-- entry.ts: the entry screen (src/splash) first, then the game (main.ts) loads behind it. -->
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

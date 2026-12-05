@@ -18,6 +18,8 @@ export function button(cls: string, parent: HTMLElement, html: string, label?: s
   const b = el('button', cls, parent, html);
   b.type = 'button';
   b.tabIndex = -1;
+  // A click would still focus it (tabIndex -1 only skips Tab) and leave a focus ring behind.
+  b.addEventListener('mousedown', (e) => e.preventDefault());
   if (label) b.setAttribute('aria-label', label);
   return b;
 }

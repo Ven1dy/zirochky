@@ -1,0 +1,96 @@
+/* Entry screen (splash.ts): sky, title, the road canvas and the ▶ once the game is ready. */
+
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: linear-gradient(#46acff, #d4f0ff 27%);
+  transition: opacity 0.5s ease;
+  font-family: 'Nunito Variable', 'Nunito', system-ui, sans-serif;
+  font-weight: 900;
+  color: #ffe14a;
+  -webkit-text-stroke: 0.18em #3a2b4d;
+  paint-order: stroke fill;
+}
+
+#splash.sp-live {
+  display: block;
+}
+
+#splash.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#splash canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.sp-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6vh;
+  text-align: center;
+  font-size: clamp(36px, 11vmin, 110px);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.sp-star {
+  display: inline-block;
+  -webkit-text-stroke: 0;
+  animation: sp-spin 1.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+
+.sp-play {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  width: clamp(96px, 22vmin, 180px);
+  aspect-ratio: 1;
+  padding: 0;
+  border: clamp(5px, 1.2vmin, 9px) solid #3a2b4d;
+  border-radius: 50%;
+  background: #ffc23d;
+  box-shadow: 0 1vmin 0 #3a2b4d;
+  cursor: pointer;
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sp-play svg {
+  width: 62%;
+  height: 62%;
+  margin-left: 6%;
+  fill: #fff;
+  stroke: #3a2b4d;
+  stroke-width: 7;
+  stroke-linejoin: round;
+}
+
+.sp-ready .sp-play {
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sp-ready .sp-play:active {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+@keyframes sp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-star {
+    animation: none;
+  }
+}

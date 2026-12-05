@@ -3,16 +3,20 @@
  * cross-fade), day/night cycle and its colour grading, which biome is where, rivers and fields.
  */
 
-import { BIOME_COUNT, Biome, HILLS } from '../config/biomes';
+import { BIOME_ORDER, Biome, HILLS } from '../config/biomes';
 import { BIOME_LEN, DAY_LEN, RIVER_W, VIEW_DIST } from '../config/constants';
 import { THEMES, type SeasonId, type Theme, type ThemeColors, type WeatherFx } from '../config/themes';
 import { mix } from '../core/color';
 import { fposmod, hump, lerp, smoothstep } from '../core/math';
+import { Weather } from './Weather';
 
 export type Rgb = [number, number, number];
 
 export class WorldState {
   clock = 0;
+
+  /** Rain, rainbow, gusts, fireflies (advanced by Game; read by layers and the road). */
+  readonly weather = new Weather();
 
   // --- seasons -------------------------------------------------------------
   themeFrom = 0;
@@ -43,10 +47,14 @@ export class WorldState {
   bdT = 1;
   /** Far hills / near hills: base, wave 1, wave 2. */
   hillP: number[] = [...HILLS[0]];
+  /** Backdrop weight of open water on the right (lake or sea). */
   lakeW = 0;
+  seaW = 0;
 
   /** Debug: force one biome everywhere when >= 0. */
   biomeForce = -1;
+  /** «Подорож»: from biome stretch `fromK` on the road stays in the destination biome (null = normal order). */
+  trip: { fromK: number; biome: Biome } | null = null;
 
   get theme(): Theme {
     return THEMES[this.themeTo];
@@ -63,8 +71,24 @@ export class WorldState {
 
   /** Current (cross-faded) season colour. */
   tc(key: keyof ThemeColors): number {
-    return mix(THEMES[this.themeFrom][key], THEMES[this.themeTo][key], this.themeT);
+    // Memoised per (from, to, t): the cross-fade only moves once per frame, the layers ask many times.
+    if (this.tcFrom !== this.themeFrom || this.tcTo !== this.themeTo || this.tcT !== this.themeT) {
+      this.tcFrom = this.themeFrom;
+      this.tcTo = this.themeTo;
+      this.tcT = this.themeT;
+      this.tcCache.clear();
+    }
+    let c = this.tcCache.get(key);
+    if (c === undefined) {
+      c = mix(THEMES[this.themeFrom][key], THEMES[this.themeTo][key], this.themeT);
+      this.tcCache.set(key, c);
+    }
+    return c;
   }
+  private tcFrom = -1;
+  private tcTo = -1;
+  private tcT = -1;
+  private readonly tcCache = new Map<string, number>();
 
   leaf(i: number): number {
     return mix(THEMES[this.themeFrom].leaf[i], THEMES[this.themeTo].leaf[i], this.themeT);
@@ -87,7 +111,8 @@ export class WorldState {
   // --- biomes ----------------------------------------------------------------
   segBiome(k: number): Biome {
     if (this.biomeForce >= 0) return this.biomeForce as Biome;
-    return fposmod(k, BIOME_COUNT) as Biome;
+    if (this.trip && k >= this.trip.fromK) return this.trip.biome;
+    return BIOME_ORDER[fposmod(k, BIOME_ORDER.length)];
   }
 
   biomeAt(w: number): Biome {
@@ -138,12 +163,15 @@ export class WorldState {
     this.warm = Math.max(hump(t, 119, 14), hump(t, 183, 12));
     const n = this.night;
     const wm = this.warm;
-    this.gradeMul = [
-      lerp(lerp(1, 1.04, wm), 0.54, n),
-      lerp(lerp(1, 0.87, wm), 0.6, n),
-      lerp(lerp(1, 0.78, wm), 0.9, n),
-    ];
-    this.gradeAdd = [lerp(lerp(0, 0.05, wm), 0.06, n), lerp(lerp(0, 0.02, wm), 0.07, n), lerp(lerp(0, 0.03, wm), 0.18, n)];
+    // Written in place (no per-frame arrays); readers hold or re-read the same two arrays.
+    const gm = this.gradeMul;
+    gm[0] = lerp(lerp(1, 1.04, wm), 0.54, n);
+    gm[1] = lerp(lerp(1, 0.87, wm), 0.6, n);
+    gm[2] = lerp(lerp(1, 0.78, wm), 0.9, n);
+    const ga = this.gradeAdd;
+    ga[0] = lerp(lerp(0, 0.05, wm), 0.06, n);
+    ga[1] = lerp(lerp(0, 0.02, wm), 0.07, n);
+    ga[2] = lerp(lerp(0, 0.03, wm), 0.18, n);
     this.gradeDesat = 0.14 * n;
 
     const top = this.tc('sky_top');
@@ -154,6 +182,18 @@ export class WorldState {
     this.skyMid = mix(mix(mid, 0xf49bb6, wk), 0x36458f, n);
     this.skyBot = mix(mix(bot, 0xffc27c, wk), 0x5a6ab3, n);
 
+    // Rain shower: greyer sky, slightly cooler and dimmer world.
+    const gl = this.weather.rain;
+    if (gl > 0.002) {
+      this.skyTop = mix(this.skyTop, 0x7c8796, gl * 0.55);
+      this.skyMid = mix(this.skyMid, 0x9aa5b1, gl * 0.55);
+      this.skyBot = mix(this.skyBot, 0xb4bcc4, gl * 0.5);
+      gm[0] *= 1 - 0.1 * gl;
+      gm[1] *= 1 - 0.06 * gl;
+      gm[2] *= 1 - 0.01 * gl;
+      this.gradeDesat += 0.12 * gl;
+    }
+
     const ref = w + VIEW_DIST * 0.55;
     const k = Math.floor(ref / BIOME_LEN);
     this.bdA = this.segBiome(k - 1);
@@ -162,7 +202,8 @@ export class WorldState {
     const pa = HILLS[this.bdA];
     const pb = HILLS[this.bdB];
     for (let i = 0; i < 6; i++) this.hillP[i] = lerp(pa[i], pb[i], this.bdT);
-    this.lakeW = this.bw(Biome.Lake);
+    this.seaW = this.bw(Biome.Sea);
+    this.lakeW = this.bw(Biome.Lake) + this.seaW;
   }
 
   /**

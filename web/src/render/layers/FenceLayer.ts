@@ -1,6 +1,7 @@
-/** Roadside fences (ink pass, then colour pass) and telephone wires. Ported from _draw_fence / _wires. */
+/** Roadside fences (ink pass, then colour pass) and telephone wires. */
 
-import { Container, Graphics } from 'pixi.js';
+import { Container } from 'pixi.js';
+import { ShapeBatch } from '../ShapeBatch';
 import { FOG_FAR, FOG_NEAR, INK, RHYTHM, VIEW_DIST } from '../../config/constants';
 import { lighten, mix } from '../../core/color';
 import { clamp, smoothstep } from '../../core/math';
@@ -12,7 +13,7 @@ const PICKET_PAL = [0xfffaf0, 0xffe0e6, 0xe2f1ff, 0xfff6b8];
 
 export class FenceLayer {
   readonly container = new Container();
-  private readonly g = new Graphics();
+  private readonly g = new ShapeBatch();
   private readonly sorted: FenceSpan[] = [];
 
   constructor() {

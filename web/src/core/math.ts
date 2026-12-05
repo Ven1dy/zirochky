@@ -1,4 +1,4 @@
-/** Small numeric helpers shared by every module (GDScript built-ins ported 1:1). */
+/** Small numeric helpers shared by every module. */
 
 export const TAU = Math.PI * 2;
 
@@ -34,7 +34,7 @@ export function shuffle<T>(list: T[]): T[] {
   return list;
 }
 
-/** Stable pseudo-random 0..1 from an integer (same formula as the Godot version). */
+/** Stable pseudo-random 0..1 from an integer. */
 export const hash = (i: number): number => fposmod(Math.sin(i * 12.9898 + 78.233) * 43758.5453, 1);
 
 /** 1 at c, falling smoothly to 0 at distance wd. */

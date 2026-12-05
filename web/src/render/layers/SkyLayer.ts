@@ -1,9 +1,10 @@
 /**
  * Sky: gradient, night stars, shooting star, sun and moon (all ungraded, `back`) and the drifting
- * clouds (`clouds`, put inside the graded world container). Ported from Godot's _draw_sky & co.
+ * clouds (`clouds`, put inside the graded world container).
  */
 
-import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { Container, Sprite, Texture } from 'pixi.js';
+import { ShapeBatch } from '../ShapeBatch';
 import { DAY_LEN, PAR_PEAKS, PAR_SKY } from '../../config/constants';
 import { css, mix } from '../../core/color';
 import { TAU, fposmod, hash, lerp } from '../../core/math';
@@ -14,6 +15,7 @@ const GRAD_H = 256;
 const TOP_PAD = 30;
 const N_STARS = 90;
 const N_CLOUDS = 5;
+const RAINBOW = [0xff5d5d, 0xff9a4d, 0xffe14d, 0x7ddc6b, 0x5cc8ff, 0x6a8cff, 0xa97cf0];
 
 export class SkyLayer {
   readonly back = new Container();
@@ -26,8 +28,10 @@ export class SkyLayer {
 
   /** Everything that slides with PAR_PEAKS. */
   private readonly far = new Container();
-  private readonly stars = new Graphics();
-  private readonly glow = new Graphics();
+  private readonly stars = new ShapeBatch();
+  private readonly glow = new ShapeBatch();
+  /** The rainbow after a shower (behind sun and clouds). */
+  private readonly bow = new ShapeBatch();
   private readonly sunSpr: Sprite | null;
   private readonly moonSpr: Sprite | null;
   private readonly cloudSpr: Sprite[] = [];
@@ -56,7 +60,7 @@ export class SkyLayer {
     };
     this.sunSpr = mk('sun');
     this.moonSpr = mk('moon');
-    this.far.addChild(this.stars, this.glow);
+    this.far.addChild(this.stars, this.bow, this.glow);
     if (this.sunSpr) this.far.addChild(this.sunSpr);
     if (this.moonSpr) this.far.addChild(this.moonSpr);
     this.back.addChild(this.far);
@@ -82,9 +86,13 @@ export class SkyLayer {
     this.far.x = sh;
     this.drawStars(f, h, sh);
     this.drawSunMoon(f, h);
+    this.drawRainbow(f, h);
 
     const span = view.w + 360;
+    // Rain clouds are greyer.
+    const cloudTint = mix(0xffffff, 0xaab3c0, world.weather.rain);
     for (let i = 0; i < this.cloudSpr.length; i++) {
+      this.cloudSpr[i].tint = cloudTint;
       this.cloudSpr[i].x = fposmod(i * 331 + world.clock * (8 + i * 2) + view.cam * PAR_SKY, span) - 180;
     }
   }
@@ -151,6 +159,32 @@ export class SkyLayer {
     }
   }
 
+  /** A big soft rainbow arc (seven bands), its feet hidden behind the hills. */
+  private drawRainbow(f: FrameCtx, h: number): void {
+    const g = this.bow;
+    g.clear();
+    const k = f.world.weather.rainbow * (1 - f.world.night);
+    if (k < 0.01) return;
+    const w = f.view.w;
+    const R = Math.max(w * 0.3, 300);
+    const bw = R * 0.055;
+    const cx = w * 0.46;
+    const cy = h + R * 0.5;
+    const breathe = 0.9 + 0.1 * Math.sin(f.clock * 0.8);
+    for (let b = 0; b < RAINBOW.length; b++) {
+      const r = R - b * bw;
+      const steps = 36;
+      for (let i = 0; i <= steps; i++) {
+        const a = Math.PI + (Math.PI * i) / steps;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r * 0.9;
+        if (i === 0) g.moveTo(x, y);
+        else g.lineTo(x, y);
+      }
+      g.stroke({ width: bw + 1, color: RAINBOW[b], alpha: 0.42 * k * breathe });
+    }
+  }
+
   private drawSunMoon(f: FrameCtx, h: number): void {
     const { view, world, clock } = f;
     const g = this.glow;
@@ -181,7 +215,7 @@ export class SkyLayer {
   }
 }
 
-function sparkle(g: Graphics, cx: number, cy: number, r: number, color: number, alpha: number): void {
+function sparkle(g: ShapeBatch, cx: number, cy: number, r: number, color: number, alpha: number): void {
   if (r < 0.8) return;
   const t = r * 0.28;
   g.poly([cx, cy - r, cx + t, cy - t, cx + r, cy, cx + t, cy + t, cx, cy + r, cx - t, cy + t, cx - r, cy, cx - t, cy - t]).fill({ color, alpha });

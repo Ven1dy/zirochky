@@ -36,7 +36,8 @@ export interface BakeOpts {
 }
 
 export class TextureBank {
-  private readonly cache = new Map<string, Baked>();
+  /** key -> (packed options -> texture); numeric inner keys keep the per-sprite lookup allocation-free. */
+  private readonly cache = new Map<string, Map<number, Baked>>();
   private seasonIndex = 0;
 
   constructor(
@@ -48,10 +49,12 @@ export class TextureBank {
   setSeason(index: number): void {
     if (index === this.seasonIndex) return;
     this.seasonIndex = index;
-    for (const [id, b] of this.cache) {
-      if (b.season >= 0 && b.season !== index) {
-        b.tex.destroy(true);
-        this.cache.delete(id);
+    for (const m of this.cache.values()) {
+      for (const [id, b] of m) {
+        if (b.season >= 0 && b.season !== index) {
+          b.tex.destroy(true);
+          m.delete(id);
+        }
       }
     }
   }
@@ -85,12 +88,17 @@ export class TextureBank {
     const night = !!(e.night && o.night);
     const season = e.seasonal ? this.seasonIndex : 0;
     const white = !!o.white;
-    const id = `${key}|${tint}|${variant}|${frame}|${season}|${night ? 1 : 0}|${white ? 1 : 0}`;
-    let b = this.cache.get(id);
+    const id = tint + 4096 * (variant + 256 * (frame + 256 * (season + 16 * ((night ? 1 : 0) + 2 * (white ? 1 : 0)))));
+    let m = this.cache.get(key);
+    if (!m) {
+      m = new Map();
+      this.cache.set(key, m);
+    }
+    let b = m.get(id);
     if (!b) {
       b = this.bake(e, { tint, variant, frame, night, season }, white);
       b.season = e.seasonal ? season : -1;
-      this.cache.set(id, b);
+      m.set(id, b);
     }
     return b;
   }
@@ -111,7 +119,7 @@ export class TextureBank {
     drawSticker(g, (p) => e.draw(p, ctx), ctx, e.ink ?? DEFAULT_INK, white);
     const b = g.getLocalBounds();
     const frame = new Rectangle(Math.floor(b.x) - PAD, Math.floor(b.y) - PAD, Math.ceil(b.width) + PAD * 2, Math.ceil(b.height) + PAD * 2);
-    // Huge stickers (the 6800-unit viaduct) must stay under the GPU's texture size limit.
+    // Huge stickers (the viaduct pieces) must stay under the GPU's texture size limit.
     const res = Math.min(BAKE_RES, MAX_TEX / Math.max(frame.width, frame.height));
     const tex = this.renderer.generateTexture({ target: g, frame, resolution: res, antialias: true });
     g.destroy();
@@ -120,11 +128,13 @@ export class TextureBank {
 
   /** Drop everything (e.g. when the GPU context is lost). */
   clear(): void {
-    for (const b of this.cache.values()) b.tex.destroy(true);
+    for (const m of this.cache.values()) for (const b of m.values()) b.tex.destroy(true);
     this.cache.clear();
   }
 
   get size(): number {
-    return this.cache.size;
+    let n = 0;
+    for (const m of this.cache.values()) n += m.size;
+    return n;
   }
 }

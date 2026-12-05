@@ -1,4 +1,4 @@
-/** Keyboard state (polled, like Godot's Input.is_key_pressed) plus key-press events. */
+/** Keyboard state (polled per frame) plus key-press events. */
 
 export type KeyHandler = (code: string) => void;
 
