@@ -60,7 +60,7 @@ export const EVENTS_SFX: ExtraGroup = {
   },
   event_train_chug: {
     name: 'Потяг: чух-чух',
-    rmsDb: -22,
+    rmsDb: -23.5,
     variants: [
       v('чух-чух', () => chug(900, 110, 0.24)),
       v('чух-чух (м\'яко)', () => chug(650, 90, 0.27)),
@@ -69,7 +69,7 @@ export const EVENTS_SFX: ExtraGroup = {
   },
   event_bell: {
     name: 'Переїзд: дзень-дзень',
-    rmsDb: -23,
+    rmsDb: -22,
     variants: [
       v('дзень (чотири)', () => dings(1180, 0.18, 4, 0.89)),
       v('дзень (вищий)', () => dings(1480, 0.16, 4, 0.84)),
@@ -87,7 +87,7 @@ export const EVENTS_SFX: ExtraGroup = {
   },
   event_tunnel: {
     name: 'Тунель: вжух',
-    rmsDb: -22,
+    rmsDb: -23,
     variants: [
       v('вжух', () => whoosh(400, 1400, 0.7)),
       v('вжух (глибший)', () => whoosh(250, 900, 0.8)),

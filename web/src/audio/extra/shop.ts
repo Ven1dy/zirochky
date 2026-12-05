@@ -57,7 +57,7 @@ export const SHOP_SFX: ExtraGroup = {
   },
   shop_nope: {
     name: 'Магазин: ще не вистачає',
-    rmsDb: -20,
+    rmsDb: -19.5,
     variants: [
       v('бум-буп вниз', () => seq([0, boop(hz(7), 0.18)], [0.13, boop(hz(2), 0.22, 10), 0.9])),
       v('дерев\'яний стук', () => seq(
@@ -72,7 +72,7 @@ export const SHOP_SFX: ExtraGroup = {
   },
   shop_equip: {
     name: 'Магазин: вдягнути / зняти',
-    rmsDb: -21,
+    rmsDb: -19,
     variants: [
       v('поп + блиск', () => seq([0, pop(500, 200), 0.9], [0.04, chime(hz(24), 0.2, 12), 0.35], [0.06, sparkle(0.15, 40, 5000, 8000), 0.25])),
       v('бульбашка', () => seq(

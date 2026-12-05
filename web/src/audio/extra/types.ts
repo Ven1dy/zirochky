@@ -4,7 +4,7 @@ import type { HitVariant } from '../hits/types';
 export interface ExtraSound {
   readonly name: string;
   readonly variants: readonly HitVariant[];
-  /** Loudness target for dsp.finish (default HIT_RMS_DB = -17). Quieter ambience: e.g. -24. */
+  /** Loudness target for dsp.finish, K-weighted (default HIT_RMS_DB = -17). Quieter ambience: e.g. -24. */
   readonly rmsDb?: number;
 }
 

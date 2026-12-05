@@ -17,9 +17,16 @@ import type { GameAudio, MusicScene, SfxName } from './types';
 const FADE = 0.8;
 /**
  * Recorded music is mastered loud: keep it well under the SFX and hero voices. Per track, so both
- * themes sit at the same loudness (about 11 dB under the main effects).
+ * themes sit at the same loudness: about -28.4 LUFS integrated as heard (menu file -18.5, race -19.4).
+ * Every effect level below is set against this bed (K-weighted loudest 100 ms, dsp.kLoudest):
+ *   core in-race sounds (hits, hero voices, honks, power-ups)  about +9 LU over the music
+ *   collect (the most frequent)                                about +8
+ *   rewards / game over / hurt                                 about +9 .. +11
+ *   UI click and swish                                         about +6 .. +7 (heard over the music, not on top)
+ *   ambience and road-event beds                               about +2 .. +4
+ * Re-measure with a K-weighted meter when a file or a recipe changes.
  */
-const REC_MUSIC_GAIN = { menu: 0.3, race: 0.36 } as const;
+const REC_MUSIC_GAIN = { menu: 0.32, race: 0.36 } as const;
 /** Synth music level (the original -13 dB). */
 const SYNTH_MUSIC_GAIN = Math.pow(10, -13 / 20);
 /** The game-over bed is the menu theme at this fraction of its volume. */
@@ -30,11 +37,11 @@ const CUT = 0.03;
 const UI_KEY = 'ui';
 /**
  * Level of each recorded file from public/audio/, dB. Replaces the synth sound's level once the file
- * is decoded. Set by measuring each file so the effects sit together: rewards are the loudest, frequent
- * sounds (collect, swish, click) a few dB softer so they never tire the ear.
+ * is decoded. Set by measuring each file against the music (see REC_MUSIC_GAIN): rewards are the
+ * loudest, frequent sounds (collect, swish, click) a little softer so they never tire the ear.
  */
 const FILE_DB: Partial<Record<SfxName, number>> = {
-  record: -4, hurt: -4, cheer: -2, gameover: -4, click: -10, swish: -5, collect: -5,
+  record: -5, hurt: -6, cheer: -4, gameover: -6, click: -9, swish: -4.5, collect: -6,
 };
 
 const RATE = 22050;

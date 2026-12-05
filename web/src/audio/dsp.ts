@@ -296,12 +296,60 @@ export const burst = (dur: number, kind: FilterKind, f: Curve, q: number, k: num
 // Output
 // ---------------------------------------------------------------------------
 
-/** Loudest 100 ms window of every hit sound, dBFS (before the engine's hit gain). */
+/**
+ * Loudness of every hit sound: loudest 100 ms window, K-weighted (LUFS-style, see kLoudest), before
+ * the engine's hit gain. K-weighting counts bright sounds louder than dull ones, as the ear does, so a
+ * rustle and a clonk land at the same perceived level.
+ */
 export const HIT_RMS_DB = -17;
 
+/** One biquad pass with fixed coefficients (b0 b1 b2, a1 a2 normalised by a0). */
+function iir(x: Float32Array, b0: number, b1: number, b2: number, a1: number, a2: number): Float32Array {
+  const y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = x[i]!;
+    const o = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = v; y2 = y1; y1 = o;
+    y[i] = o;
+  }
+  return y;
+}
+
 /**
- * Trims trailing silence, fades the edges, scales so the loudest 100 ms window hits rmsDb and keeps
- * the peak under 0.95. All hit sounds pass through this, so they sit at one loudness.
+ * Loudest 100 ms window of x in dB (LUFS-style): ITU BS.1770 K-weighting (+4 dB shelf above ~1.5 kHz,
+ * high-pass at 38 Hz), then mean square. Shared by the hit, extra and voice normalisers and matches the
+ * meter the music levels in AudioEngine were set with. -Infinity for silence.
+ */
+export function kLoudest(x: Float32Array, rate = SR): number {
+  const A = Math.pow(10, 4 / 40);
+  let w = (TAU * 1500) / rate;
+  let al = Math.sin(w) / Math.SQRT2;
+  let c = Math.cos(w);
+  const sa = 2 * Math.sqrt(A) * al;
+  let a0 = A + 1 - (A - 1) * c + sa;
+  let y = iir(x,
+    (A * (A + 1 + (A - 1) * c + sa)) / a0, (-2 * A * (A - 1 + (A + 1) * c)) / a0, (A * (A + 1 + (A - 1) * c - sa)) / a0,
+    (2 * (A - 1 - (A + 1) * c)) / a0, (A + 1 - (A - 1) * c - sa) / a0);
+  w = (TAU * 38) / rate;
+  al = Math.sin(w);
+  c = Math.cos(w);
+  a0 = 1 + al;
+  y = iir(y, (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, (-2 * c) / a0, (1 - al) / a0);
+  const win = Math.round(0.1 * rate);
+  let sum = 0;
+  let best = 0;
+  for (let i = 0; i < y.length; i++) {
+    sum += y[i]! * y[i]!;
+    if (i >= win) sum -= y[i - win]! * y[i - win]!;
+    best = Math.max(best, sum / win);
+  }
+  return best > 0 ? 10 * Math.log10(best) - 0.691 : -Infinity;
+}
+
+/**
+ * Trims trailing silence, fades the edges, scales so the loudest 100 ms window hits rmsDb (K-weighted,
+ * see kLoudest) and keeps the peak under 0.95. All hit sounds pass through this, so they sit at one loudness.
  */
 export function finish(x: Float32Array, rmsDb = HIT_RMS_DB): Float32Array {
   let peak = 0;
@@ -313,19 +361,11 @@ export function finish(x: Float32Array, rmsDb = HIT_RMS_DB): Float32Array {
   const fadeOut = Math.min(x.length, Math.round(0.012 * SR));
   for (let i = 0; i < fadeIn; i++) x[i]! *= i / fadeIn;
   for (let i = 0; i < fadeOut; i++) x[x.length - 1 - i]! *= i / fadeOut;
-  const win = Math.round(0.1 * SR);
-  let sum = 0;
-  let best = 0;
   peak = 0;
-  for (let i = 0; i < x.length; i++) {
-    const v = x[i]!;
-    sum += v * v;
-    if (i >= win) sum -= x[i - win]! * x[i - win]!;
-    best = Math.max(best, sum / win);
-    peak = Math.max(peak, Math.abs(v));
-  }
-  if (best <= 0) return x;
-  let g = Math.pow(10, rmsDb / 20) / Math.sqrt(best);
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]!));
+  const loud = kLoudest(x);
+  if (!Number.isFinite(loud)) return x;
+  let g = Math.pow(10, (rmsDb - loud) / 20);
   if (peak * g > 0.95) g = 0.95 / peak;
   return scale(x, g);
 }

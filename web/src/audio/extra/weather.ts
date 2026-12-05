@@ -48,7 +48,7 @@ function whoosh(dur: number, f0: number, f1: number): Float32Array {
 export const WEATHER_SFX: ExtraGroup = {
   weather_rain: {
     name: 'Дощик (петля)',
-    rmsDb: -27,
+    rmsDb: -24.5,
     variants: [
       { label: 'ніжний', make: () => rain(0.6, 900, 5200, 70) },
       { label: 'густіший', make: () => rain(0.8, 700, 4200, 120) },
@@ -66,7 +66,7 @@ export const WEATHER_SFX: ExtraGroup = {
   },
   weather_rainbow: {
     name: 'Веселка',
-    rmsDb: -19,
+    rmsDb: -17,
     variants: [
       { label: 'дзвіночки', make: () => jingle([784, 988, 1175, 1568, 1976], 0.11, 4) },
       { label: 'арпеджіо', make: () => jingle([659, 784, 988, 1319, 1568, 1976], 0.09, 5) },
@@ -75,7 +75,7 @@ export const WEATHER_SFX: ExtraGroup = {
   },
   weather_wind: {
     name: 'Вітерець',
-    rmsDb: -25,
+    rmsDb: -23.5,
     variants: [
       { label: 'шух', make: () => whoosh(3, 500, 1100) },
       { label: 'вищий', make: () => whoosh(2.6, 800, 1700) },

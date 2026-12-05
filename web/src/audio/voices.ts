@@ -1,11 +1,13 @@
 /**
  * Hero voices: one small synth recipe per hero (horns, sirens, bells, animal calls, kid voices).
  * Pure functions, no Web Audio: renderVoice() returns mono samples at VOICE_RATE, loudness-matched
- * so every hero sounds equally loud (peak 100 ms RMS at VOICE_RMS_DB).
+ * so every hero sounds equally loud (loudest K-weighted 100 ms window at VOICE_RMS_DB).
  */
 
+import { kLoudest } from './dsp';
+
 export const VOICE_RATE = 44100;
-/** Loudest 100 ms window of every voice, dBFS (before the engine's voice gain). */
+/** Loudest K-weighted 100 ms window of every voice (dsp.kLoudest), before the engine's voice gain. */
 const VOICE_RMS_DB = -17;
 
 const SR = VOICE_RATE;
@@ -930,25 +932,17 @@ function tremolo(x: Float32Array, rate: number, depth: number): Float32Array {
 // Output
 // ---------------------------------------------------------------------------
 
-/** Scales so the loudest 100 ms window hits VOICE_RMS_DB, keeps the peak under 0.95, fades the edges. */
+/** Scales so the loudest 100 ms window (K-weighted, dsp.kLoudest) hits VOICE_RMS_DB, keeps the peak under 0.95, fades the edges. */
 function finish(x: Float32Array): Float32Array {
   const fadeIn = Math.min(x.length, Math.round(0.002 * SR));
   const fadeOut = Math.min(x.length, Math.round(0.01 * SR));
   for (let i = 0; i < fadeIn; i++) x[i]! *= i / fadeIn;
   for (let i = 0; i < fadeOut; i++) x[x.length - 1 - i]! *= i / fadeOut;
-  const win = Math.round(0.1 * SR);
-  let sum = 0;
-  let best = 0;
   let peak = 0;
-  for (let i = 0; i < x.length; i++) {
-    const v = x[i]!;
-    sum += v * v;
-    if (i >= win) sum -= x[i - win]! * x[i - win]!;
-    best = Math.max(best, sum / Math.min(win, i + 1));
-    peak = Math.max(peak, Math.abs(v));
-  }
-  if (best <= 0) return x;
-  let g = Math.pow(10, VOICE_RMS_DB / 20) / Math.sqrt(best);
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]!));
+  const loud = kLoudest(x, SR);
+  if (!Number.isFinite(loud)) return x;
+  let g = Math.pow(10, (VOICE_RMS_DB - loud) / 20);
   if (peak * g > 0.95) g = 0.95 / peak;
   return scale(x, g);
 }

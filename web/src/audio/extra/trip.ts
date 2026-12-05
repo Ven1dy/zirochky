@@ -88,5 +88,5 @@ const firework: readonly HitVariant[] = [
 export const TRIP_SFX: ExtraGroup = {
   trip_arrive: { name: 'Подорож: приїхали (фанфари)', variants: arrive },
   trip_half: { name: 'Подорож: пів шляху', variants: half },
-  trip_firework: { name: 'Подорож: феєрверк', variants: firework, rmsDb: -26 },
+  trip_firework: { name: 'Подорож: феєрверк', variants: firework, rmsDb: -23 },
 };
