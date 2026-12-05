@@ -245,7 +245,6 @@
 }
 .big-arrow.right { --flip: -1; }
 .big-arrow.right svg { transform: scaleX(-1); }
-.big-arrow:active { transform: translateY(calc(var(--sh) * 0.7)) scale(0.94); box-shadow: 0 calc(var(--sh) * 0.3) 0 var(--ink); }
 .big-arrow.right { animation-name: nudge-r; }
 
 .play-btn {
@@ -394,9 +393,8 @@
   border: var(--bw) solid var(--ink);
   background: rgba(255, 255, 255, 0.45);
   box-shadow: 0 calc(var(--sh) * 0.8) 0 var(--ink);
-  transition: transform 0.15s var(--spring), background 0.15s;
+  transition: scale 0.25s var(--spring), background 0.15s, box-shadow 0.15s;
 }
-.steer:active { background: rgba(255, 225, 74, 0.8); transform: scale(0.9); }
 .steer-l { left: calc(var(--sl) + var(--u) * 2.5); animation: nudge 1.6s ease-in-out 5; }
 .steer-r { right: calc(var(--sr) + var(--u) * 2.5); animation: nudge-r 1.6s ease-in-out 5; }
 .steer-r svg { transform: scaleX(-1); }
@@ -1440,3 +1438,38 @@
   72% { transform: scale(1); opacity: 1; animation-timing-function: ease-in; }
   100% { transform: translateY(calc(var(--u) * -14)) scale(1.35); opacity: 0; }
 }
+
+/* ---------- press feedback for the arrows (dom.ts pressFx) ----------
+   The arrows run transform keyframes (nudge, the HUD slide-in) and an animation always beats an :active
+   transform, so the press uses the separate scale / translate properties, which stack on top of them.
+   `pressed` while held; `tap` plays once in full, so even the quickest tap shows. */
+.steer-l, .big-arrow.left { --dir: -1; }
+.steer-r, .big-arrow.right { --dir: 1; }
+.steer.pressed {
+  scale: 0.84;
+  background: rgba(255, 225, 74, 0.85);
+  box-shadow: 0 calc(var(--sh) * 0.3) 0 var(--ink);
+}
+.big-arrow.pressed {
+  translate: 0 calc(var(--sh) * 0.7);
+  scale: 0.92;
+  filter: brightness(1.12);
+  box-shadow: 0 calc(var(--sh) * 0.3) 0 var(--ink), inset 0 calc(var(--u) * 0.7) 0 rgba(255, 255, 255, 0.45);
+}
+.big-arrow { transition: opacity 0.3s, scale 0.3s var(--spring), translate 0.25s var(--spring), box-shadow 0.15s, filter 0.15s; }
+.steer.pressed, .big-arrow.pressed { transition-duration: 0.07s; }
+/* the chevron darts the way it points */
+.steer.tap svg, .big-arrow.tap svg { animation: tap-dash 0.36s ease-out; }
+@keyframes tap-dash { 35% { translate: calc(var(--u) * 1.4 * var(--dir)) 0; } }
+/* and a yellow ring bursts out of the button */
+.steer::after, .big-arrow::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--bw) * -1);
+  border-radius: 50%;
+  border: calc(var(--bw) * 0.9) solid var(--yellow);
+  opacity: 0;
+  pointer-events: none;
+}
+.steer.tap::after, .big-arrow.tap::after { animation: tap-ring 0.42s ease-out; }
+@keyframes tap-ring { 0% { opacity: 0.95; transform: scale(0.9); } 100% { opacity: 0; transform: scale(1.5); } }

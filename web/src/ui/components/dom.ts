@@ -31,6 +31,25 @@ export function replay(node: HTMLElement, cls: string): void {
   node.classList.add(cls);
 }
 
+/**
+ * Visible press feedback for a button: `pressed` while the finger / mouse is down, and a one-shot
+ * `tap` animation that plays out in full even after the quickest tap (styles.css, "press feedback").
+ */
+export function pressFx(b: HTMLElement): void {
+  const up = (): void => b.classList.remove('pressed');
+  b.addEventListener('pointerdown', () => {
+    b.classList.add('pressed');
+    replay(b, 'tap');
+  });
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+  b.addEventListener('pointerleave', up);
+  b.addEventListener('animationend', (e) => {
+    // drop it once the (longest) ring is done, or the burst would replay when the HUD is shown again
+    if (e.animationName === 'tap-ring') b.classList.remove('tap');
+  });
+}
+
 export const heroSrc = (id: string, frame: number): string =>
   `${import.meta.env.BASE_URL}heroes/${id}/front_${frame}.webp`;
 

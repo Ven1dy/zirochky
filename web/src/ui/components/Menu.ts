@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import { button, el, heroSrc, replay, type Component } from './dom';
+import { button, el, heroSrc, pressFx, replay, type Component } from './dom';
 import { arrowIcon, heartIcon, playIcon, rainbowIcon, roadIcon, starIcon } from './icons';
 import { AlbumPanel } from './Album';
 import { LeaderboardPanel } from './Leaderboard';
@@ -86,10 +86,9 @@ export class Menu implements Component {
     // arrows flank the play button in one centred row
     const row = el('div', 'play-row', root);
     const arrow = (cls: string, dir: -1 | 1): void => {
-      button(`big-arrow ${cls} ui-hit`, row, arrowIcon, dir < 0 ? t('ui.heroPrev') : t('ui.heroNext')).addEventListener(
-        'click',
-        () => actions.menuStep(dir),
-      );
+      const b = button(`big-arrow ${cls} ui-hit`, row, arrowIcon, dir < 0 ? t('ui.heroPrev') : t('ui.heroNext'));
+      pressFx(b);
+      b.addEventListener('click', () => actions.menuStep(dir));
     };
     arrow('left', -1);
 

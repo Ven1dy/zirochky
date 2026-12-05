@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import { button, el, replay, type Component } from './dom';
+import { button, el, pressFx, replay, type Component } from './dom';
 import { arrowIcon, heartCrackIcon, heartGreyIcon, heartIcon, homeIcon } from './icons';
 import { Badge } from './Badge';
 import { Pedals } from './Pedals';
@@ -38,6 +38,7 @@ export class Hud implements Component {
 
     const steer = (cls: string, dir: -1 | 1): void => {
       const b = button(`steer ${cls} ui-hit`, root, arrowIcon, dir < 0 ? t('ui.steerLeft') : t('ui.steerRight'));
+      pressFx(b);
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         actions.steer(dir);
