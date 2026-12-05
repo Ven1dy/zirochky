@@ -1,0 +1,4390 @@
+## Endless 3-lane star race for a small child.
+## Menu: Left / Right (or tap a side) pick who rides or runs, Enter / Space (or tap the middle) starts.
+## Race: Left / Right (A / D, or tap a side). Space / Enter (or tap the hero): the hero's voice.
+## Escape returns to the menu. M (or the note button in the menu) toggles music. No game over.
+##
+## Look: a perspective road running to the horizon, drawn in code. Heroes, stars and roadside things
+## are "stickers": every shape is drawn once inflated in INK (the outline), then in its own colours.
+extends Node2D
+
+const LANES := 3
+const LANE_W := 230.0
+const ROW_GAP := 500.0
+const SPEED := 220.0
+const RIDE_COUNT := 9
+const STARS_PER_CHEER := 10
+const STARS_PER_SEASON := 20
+const MAGNET_TIME := 6.0
+const CHEER_TIME := 2.4
+const SAVE_PATH := "user://save.cfg"
+
+## Perspective. Logic still works in flat "road units"; d = distance ahead of the hero.
+const DEPTH := 380.0
+const VIEW_DIST := 3600.0
+const HORIZON := 0.27
+const CAR_Y := 0.79
+const SEG := 150.0
+const KERB := 20.0
+const VERGE := 46.0
+const DECOR_COUNT := 150
+const HERO_SC := 1.1
+const STAR_R := 40.0
+const STAR_LIFT := 46.0
+
+const INK := Color("#3a2b4d")
+const EYE := Color("#2a2140")
+const GLASS := Color("#a9e4ff")
+const TIRE := Color("#3b3548")
+const SKIN := Color("#f7cfa6")
+const OUT8 := [
+	Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1),
+	Vector2(0.707, 0.707), Vector2(-0.707, 0.707), Vector2(0.707, -0.707), Vector2(-0.707, -0.707),
+]
+
+var lane := 1
+var car_x := 0.0
+var car_ready := false
+var edge := 0.0
+var move_cd := 0.0
+var menu_cd := 0.0
+var road := 0.0
+var menu_scroll := 0.0
+var next_row := 0.0
+var row_index := 0
+var score := 0
+var score_pop := 0.0
+var hurt_cd := 0.0
+var wobble := 0.0
+var wobble_t := 0.0
+var shake_amp := 0.0
+var shake_t := 0.0
+var anim := 0.0
+var clock := 0.0
+var boot := 0
+var shown := 0.0
+var picking := true
+var started := false
+var pick := 0
+
+var heroes: Array[Dictionary] = []
+var items: Array[Dictionary] = []
+var decor: Array[Dictionary] = []
+var pops: Array[Dictionary] = []
+var floaters: Array[Dictionary] = []
+
+var ui_font: Font
+var collect_sfx: AudioStreamPlayer
+var bump_sfx: AudioStreamPlayer
+var voice_sfx: AudioStreamPlayer
+var cheer_sfx: AudioStreamPlayer
+var rainbow_sfx: AudioStreamPlayer
+var music: AudioStreamPlayer
+var voices: Dictionary = {}
+
+var total_stars := 0
+var music_on := true
+var themes: Array[Dictionary] = []
+var theme_from := 0
+var theme_to := 0
+var theme_t := 1.0
+var weather: Array[Dictionary] = []
+var weather_cd := 0.0
+var cheer_t := 0.0
+var cheer_text := ""
+var cheer_sub := ""
+var magnet_t := 0.0
+var rows_since_rainbow := 0
+var tap_dir := 0
+var say_t := 0.0
+var honk_cd := 0.0
+
+## Drawing state: cached view size, screen-shake offset, outline pass.
+var vs := Vector2(1280, 720)
+var base_off := Vector2.ZERO
+var ink := false
+var ink_w := 0.0
+var sprites: Dictionary = {}
+
+const SPRITE_PX := 250.0
+const SPRITE_GROUND := 44.0
+const ICON_SC := 0.36
+const RUNNER_BOOST := 1.18
+
+
+func _ready() -> void:
+	randomize()
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var sys := SystemFont.new()
+	sys.font_names = PackedStringArray(["Segoe UI", "Arial", "Tahoma"])
+	sys.font_weight = 900
+	ui_font = sys
+	vs = _view()
+	_build_heroes()
+	_build_themes()
+	_load()
+	_make_decor()
+	_make_sounds()
+
+
+func _build_heroes() -> void:
+	# snd: notes in Hz (0 = pause), dur: seconds. Used for the hero's voice.
+	heroes = [
+		{"id": "car", "name": "Машинка", "run": false, "color": Color("#ff4d5a"),
+			"say": "Біп-біп!", "snd": [660.0, 0.0, 660.0], "dur": 0.36},
+		{"id": "race", "name": "Гоночна", "run": false, "color": Color("#3d8bff"),
+			"say": "Вжу-у-ух!", "snd": [300.0, 380.0, 460.0, 540.0, 620.0, 700.0, 780.0], "dur": 0.42},
+		{"id": "taxi", "name": "Таксі", "run": false, "color": Color("#ffd23f"),
+			"say": "Біп!", "snd": [587.0, 0.0, 587.0], "dur": 0.3},
+		{"id": "bus", "name": "Автобус", "run": false, "color": Color("#ff9f1c"),
+			"say": "Ту-ту!", "snd": [392.0, 330.0], "dur": 0.5},
+		{"id": "tractor", "name": "Трактор", "run": false, "color": Color("#3cb44a"),
+			"say": "Тр-тр-тр!", "snd": [165.0, 0.0, 165.0, 0.0, 165.0, 0.0, 165.0], "dur": 0.42},
+		{"id": "fire", "name": "Пожежна", "run": false, "color": Color("#e23b3b"),
+			"say": "Іу-іу!", "snd": [880.0, 660.0, 880.0, 660.0], "dur": 0.8},
+		{"id": "police", "name": "Поліція", "run": false, "color": Color("#f7f8fb"),
+			"say": "Віу-віу!", "snd": [988.0, 740.0, 988.0, 740.0], "dur": 0.7},
+		{"id": "bike", "name": "Велик", "run": false, "color": Color("#7d5cff"),
+			"say": "Дзінь-дзінь!", "snd": [1568.0, 0.0, 1568.0], "dur": 0.3},
+		{"id": "truck", "name": "Вантажівка", "run": false, "color": Color("#4aa3df"),
+			"say": "Ду-ду!", "snd": [262.0, 0.0, 262.0], "dur": 0.5},
+		{"id": "kid", "name": "Малюк", "run": true, "color": Color("#ff8fab"),
+			"say": "Ура!", "snd": [523.0, 659.0, 784.0], "dur": 0.36},
+		{"id": "dog", "name": "Песик", "run": true, "color": Color("#e0a15a"),
+			"say": "Гав-гав!", "snd": [440.0, 330.0, 0.0, 440.0, 330.0], "dur": 0.45},
+		{"id": "cat", "name": "Киця", "run": true, "color": Color("#f3a35c"),
+			"say": "Мяу!", "snd": [700.0, 900.0, 800.0, 600.0], "dur": 0.5},
+		{"id": "bunny", "name": "Зайчик", "run": true, "color": Color("#fff7ef"),
+			"say": "Стриб!", "snd": [800.0, 1000.0, 1200.0], "dur": 0.22},
+		{"id": "duck", "name": "Качка", "run": true, "color": Color("#ffe14a"),
+			"say": "Кря-кря!", "snd": [600.0, 500.0, 0.0, 600.0, 500.0], "dur": 0.4},
+		{"id": "dino", "name": "Динозавр", "run": true, "color": Color("#6bcb77"),
+			"say": "Р-р-р!", "snd": [196.0, 185.0, 175.0, 165.0], "dur": 0.55},
+		{"id": "bear", "name": "Ведмедик", "run": true, "color": Color("#c68642"),
+			"say": "Гр-р-р!", "snd": [233.0, 220.0, 208.0], "dur": 0.5},
+		{"id": "frog", "name": "Жабка", "run": true, "color": Color("#62d26f"),
+			"say": "Ква-ква!", "snd": [300.0, 0.0, 300.0], "dur": 0.32},
+		{"id": "fox", "name": "Лисичка", "run": true, "color": Color("#ff7a3c"),
+			"say": "Тяф!", "snd": [900.0, 700.0], "dur": 0.24},
+		{"id": "panda", "name": "Панда", "run": true, "color": Color("#f4f4f4"),
+			"say": "Ням-ням!", "snd": [523.0, 587.0, 0.0, 523.0, 587.0], "dur": 0.45},
+		{"id": "penguin", "name": "Пінгвін", "run": true, "color": Color("#2b2b2b"),
+			"say": "Пі-пі!", "snd": [1000.0, 1200.0, 0.0, 1000.0, 1200.0], "dur": 0.36},
+	]
+
+
+func _build_themes() -> void:
+	# fx: falling particles for the season ("" = none).
+	themes = [
+		{"name": "Літо", "fx": "",
+			"sky_top": Color("#46acff"), "sky_bot": Color("#d4f0ff"),
+			"hill_far": Color("#a6dc8f"), "hill_near": Color("#72c65c"),
+			"ground": Color("#86d461"), "ground2": Color("#7acb56"), "verge": Color("#5eae49"),
+			"leaf": [Color("#2f9a48"), Color("#3fb257"), Color("#55c768"), Color("#8fe06a")],
+			"field_a": Color("#f4d35e"), "field_b": Color("#a8d86a"), "water": Color("#4cb8f2"), "sand": Color("#f7e2a3")},
+		{"name": "Осінь", "fx": "leaves",
+			"sky_top": Color("#6fb3e8"), "sky_bot": Color("#ffe3c2"),
+			"hill_far": Color("#e2bf72"), "hill_near": Color("#d39a4b"),
+			"ground": Color("#cdc35e"), "ground2": Color("#c2b752"), "verge": Color("#a89a3e"),
+			"leaf": [Color("#e0561f"), Color("#ec842b"), Color("#f5ad3c"), Color("#ffd166")],
+			"field_a": Color("#c98f4e"), "field_b": Color("#e6b85c"), "water": Color("#4b9ccc"), "sand": Color("#e9cf95")},
+		{"name": "Зима", "fx": "snow",
+			"sky_top": Color("#8ec2ec"), "sky_bot": Color("#eef6ff"),
+			"hill_far": Color("#e4eef8"), "hill_near": Color("#cfe0ef"),
+			"ground": Color("#f2f8fd"), "ground2": Color("#e6eff8"), "verge": Color("#cddff0"),
+			"leaf": [Color("#2e6b4f"), Color("#3b7f5f"), Color("#4f9672"), Color("#ffffff")],
+			"field_a": Color("#f7fbff"), "field_b": Color("#e4eef7"), "water": Color("#cfe7f5"), "sand": Color("#eef4fa")},
+		{"name": "Весна", "fx": "petals",
+			"sky_top": Color("#7cc8ff"), "sky_bot": Color("#ffe9f4"),
+			"hill_far": Color("#bde79f"), "hill_near": Color("#8fd677"),
+			"ground": Color("#9ce177"), "ground2": Color("#8fd76a"), "verge": Color("#68bb58"),
+			"leaf": [Color("#ee7fab"), Color("#f69cbf"), Color("#fac1d6"), Color("#ffe3ee")],
+			"field_a": Color("#c79a6a"), "field_b": Color("#a5e07c"), "water": Color("#59c3f0"), "sand": Color("#f6e4b0")},
+	]
+
+
+func _tc(key: String) -> Color:
+	var a: Color = themes[theme_from][key]
+	var b: Color = themes[theme_to][key]
+	return a.lerp(b, theme_t)
+
+
+func _leaf(i: int) -> Color:
+	var a: Color = (themes[theme_from].leaf as Array)[i]
+	var b: Color = (themes[theme_to].leaf as Array)[i]
+	return a.lerp(b, theme_t)
+
+
+func _season() -> String:
+	return str(themes[theme_to].fx)
+
+
+func _load() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK:
+		return
+	total_stars = int(cfg.get_value("game", "total", 0))
+	music_on = bool(cfg.get_value("game", "music", true))
+	pick = clampi(int(cfg.get_value("game", "pick", 0)), 0, heroes.size() - 1)
+
+
+func _save() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "total", total_stars)
+	cfg.set_value("game", "music", music_on)
+	cfg.set_value("game", "pick", pick)
+	cfg.save(SAVE_PATH)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_save()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if not k.pressed or k.echo:
+			return
+		if k.keycode == KEY_M:
+			_toggle_music()
+		elif not picking and car_ready and k.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+			_honk()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		var view := _view()
+		var fx := mb.position.x / view.x
+		if picking or not car_ready:
+			if boot < 4:
+				return
+			if mb.position.distance_to(_music_btn()) < 48.0:
+				_toggle_music()
+				return
+			if menu_cd > 0.0:
+				return
+			if fx < 0.33:
+				_menu_step(-1)
+			elif fx > 0.67:
+				_menu_step(1)
+			else:
+				_begin()
+				menu_cd = 0.4
+			return
+		if mb.position.distance_to(Vector2(car_x + edge, _car_y())) < 80.0:
+			_honk()
+		else:
+			tap_dir = -1 if mb.position.x < car_x else 1
+
+
+func _toggle_music() -> void:
+	music_on = not music_on
+	if music:
+		if music_on:
+			music.play()
+		else:
+			music.stop()
+	_save()
+
+
+func _process(delta: float) -> void:
+	delta = minf(delta, 0.05)
+	vs = _view()
+	boot += 1
+	clock += delta
+	anim = fmod(anim + delta * 9.0, TAU)
+	menu_cd = maxf(0.0, menu_cd - delta)
+	say_t = maxf(0.0, say_t - delta)
+	honk_cd = maxf(0.0, honk_cd - delta)
+	theme_t = minf(1.0, theme_t + delta / 1.5)
+	_update_world(delta)
+	if picking or not car_ready:
+		menu_scroll += 70.0 * delta
+		_update_decor()
+		_menu_input()
+		queue_redraw()
+		return
+	if menu_cd <= 0.0 and Input.is_key_pressed(KEY_ESCAPE):
+		picking = true
+		menu_cd = 0.35
+		_save()
+		queue_redraw()
+		return
+	_steer(delta)
+
+	var view := vs
+	var target := _lane_x(lane)
+	car_x = lerpf(car_x, target, 1.0 - exp(-14.0 * delta))
+	edge = lerpf(edge, 0.0, 1.0 - exp(-10.0 * delta))
+	road += SPEED * delta
+	shown += delta
+	score_pop = maxf(0.0, score_pop - delta * 2.4)
+	hurt_cd = maxf(0.0, hurt_cd - delta)
+	wobble = maxf(0.0, wobble - delta * 1.5)
+	wobble_t += delta * 28.0
+	shake_amp = maxf(0.0, shake_amp - delta * 22.0)
+	shake_t += delta * 46.0
+	cheer_t = maxf(0.0, cheer_t - delta)
+	magnet_t = maxf(0.0, magnet_t - delta)
+
+	while next_row - road < VIEW_DIST:
+		_spawn_row(next_row)
+		next_row += ROW_GAP
+
+	var car_pos := Vector2(car_x + edge, _car_y())
+	for i in range(items.size() - 1, -1, -1):
+		var it: Dictionary = items[i]
+		var d := float(it.road_y) - road
+		if d < -220.0:
+			items.remove_at(i)
+			continue
+		var kind := str(it.kind)
+		if kind == "star" and magnet_t > 0.0 and d < 330.0 and d > -30.0:
+			it.pull = minf(1.0, float(it.get("pull", 0.0)) + delta * 2.6)
+			if float(it.pull) >= 1.0:
+				_collect(car_pos + Vector2(0, -40), 1)
+				items.remove_at(i)
+				continue
+		if _hits(it, d, car_pos):
+			var at := _item_screen(it)
+			if kind == "star":
+				_collect(at, 1)
+			elif kind == "rainbow":
+				_collect_rainbow(at)
+			else:
+				_bump()
+			items.remove_at(i)
+
+	_update_decor()
+
+	for i in range(pops.size() - 1, -1, -1):
+		var p: Dictionary = pops[i]
+		p.life = float(p.life) - delta
+		if float(p.life) <= 0.0:
+			pops.remove_at(i)
+			continue
+		p.p = p.p as Vector2 + (p.v as Vector2) * delta
+		var grav := 90.0 if p.has("conf") else 280.0
+		p.v = p.v as Vector2 + Vector2(0, grav) * delta
+
+	for i in range(floaters.size() - 1, -1, -1):
+		var f: Dictionary = floaters[i]
+		f.life = float(f.life) - delta
+		f.p = f.p as Vector2 + Vector2(0, -70) * delta
+		if float(f.life) <= 0.0:
+			floaters.remove_at(i)
+
+	_update_weather(delta, view)
+	queue_redraw()
+
+
+func _update_weather(delta: float, view: Vector2) -> void:
+	var fx := _season()
+	weather_cd -= delta
+	if fx != "" and weather_cd <= 0.0 and weather.size() < 46:
+		weather_cd = 0.12
+		weather.append({
+			"p": Vector2(randf() * view.x, -20.0),
+			"v": Vector2(randf_range(-30.0, 30.0), randf_range(60.0, 120.0)),
+			"r": randf_range(3.0, 7.0),
+			"rot": randf() * TAU,
+			"sway": randf() * TAU,
+			"kind": fx,
+		})
+	for i in range(weather.size() - 1, -1, -1):
+		var w: Dictionary = weather[i]
+		w.sway = float(w.sway) + delta * 2.0
+		w.rot = float(w.rot) + delta * 2.5
+		var v: Vector2 = w.v
+		w.p = (w.p as Vector2) + Vector2(v.x + sin(float(w.sway)) * 30.0, v.y + SPEED * 0.35) * delta
+		if (w.p as Vector2).y > view.y + 20.0:
+			weather.remove_at(i)
+
+
+func _menu_input() -> void:
+	if boot < 4 or menu_cd > 0.0 or heroes.is_empty():
+		return
+	if Input.is_key_pressed(KEY_ENTER) or Input.is_key_pressed(KEY_KP_ENTER) or Input.is_key_pressed(KEY_SPACE):
+		_begin()
+		menu_cd = 0.4
+		return
+	var dir := 0
+	if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
+		dir -= 1
+	if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
+		dir += 1
+	if dir != 0:
+		_menu_step(dir)
+
+
+func _menu_step(dir: int) -> void:
+	pick = posmod(pick + dir, heroes.size())
+	menu_cd = 0.26
+	_voice()
+
+
+func _voice() -> void:
+	var h := _hero()
+	var id := str(h.id)
+	if not voices.has(id):
+		voices[id] = _wav(h.snd as Array, float(h.dur), 0.3, 0.4)
+	say_t = 1.1
+	if voice_sfx:
+		voice_sfx.stream = voices[id]
+		voice_sfx.play()
+
+
+func _honk() -> void:
+	if honk_cd > 0.0:
+		return
+	honk_cd = 0.45
+	_voice()
+
+
+func _hop() -> float:
+	if say_t <= 0.0:
+		return 0.0
+	var k := clampf((1.1 - say_t) / 0.35, 0.0, 1.0)
+	return -sin(k * PI) * 22.0
+
+
+func _begin() -> void:
+	picking = false
+	tap_dir = 0
+	if collect_sfx:
+		collect_sfx.play()
+	if started:
+		return
+	started = true
+	car_x = _lane_x(lane)
+	car_ready = true
+	_prefill()
+
+
+func _hero() -> Dictionary:
+	return heroes[pick]
+
+
+func _steer(delta: float) -> void:
+	move_cd = maxf(0.0, move_cd - delta)
+	var dir := 0
+	if tap_dir != 0:
+		dir = tap_dir
+		tap_dir = 0
+	elif move_cd > 0.0:
+		return
+	else:
+		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
+			dir -= 1
+		if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
+			dir += 1
+	if dir == 0:
+		return
+	var nxt := lane + dir
+	if nxt < 0 or nxt >= LANES:
+		edge = float(dir) * 16.0
+		shake_amp = maxf(shake_amp, 3.0)
+		move_cd = 0.16
+		return
+	lane = nxt
+	move_cd = 0.17
+
+
+func _prefill() -> void:
+	items.clear()
+	row_index = 0
+	rows_since_rainbow = 0
+	next_row = road + 460.0
+	while next_row - road < VIEW_DIST:
+		_spawn_row(next_row)
+		next_row += ROW_GAP
+
+
+func _spawn_row(road_y: float) -> void:
+	# Rows spawn far ahead now, so judge by where the row is, not by time: no cones in the first ~9 s.
+	var allow_cone := row_index >= 2 and road_y > 1860.0
+	row_index += 1
+	rows_since_rainbow += 1
+	var order: Array[int] = [0, 1, 2]
+	order.shuffle()
+	var first := "star"
+	if row_index > 6 and rows_since_rainbow >= 9 and randf() < 0.3:
+		first = "rainbow"
+		rows_since_rainbow = 0
+	items.append({"kind": first, "lane": order[0], "road_y": road_y})
+	if allow_cone and randf() < 0.4:
+		items.append({"kind": "cone", "lane": order[1], "road_y": road_y + 36.0})
+	elif randf() < 0.7:
+		items.append({"kind": "star", "lane": order[1], "road_y": road_y})
+
+
+func _hits(it: Dictionary, d: float, car_pos: Vector2) -> bool:
+	if absf(d) > 52.0:
+		return false
+	var dx := absf(_lane_x(int(it.lane)) - car_pos.x)
+	if str(it.kind) != "cone":
+		return dx < LANE_W * 0.46
+	if hurt_cd > 0.0:
+		return false
+	return dx < LANE_W * 0.30
+
+
+func _tier(n: int, per: int) -> int:
+	return floori(float(n) / float(per))
+
+
+func _collect_rainbow(at: Vector2) -> void:
+	magnet_t = MAGNET_TIME
+	for i in 18:
+		var ang := TAU * float(i) / 18.0
+		var life := randf_range(0.5, 0.9)
+		pops.append({
+			"p": at,
+			"v": Vector2(cos(ang), sin(ang)) * randf_range(140.0, 300.0),
+			"life": life,
+			"maxl": life,
+			"rad": randf_range(5.0, 10.0),
+			"col": Color.from_hsv(float(i) / 18.0, 0.7, 1.0),
+		})
+	if rainbow_sfx:
+		rainbow_sfx.play()
+	_collect(at, 3)
+
+
+func _milestones(prev: int) -> void:
+	if _tier(score, STARS_PER_SEASON) > _tier(prev, STARS_PER_SEASON):
+		var next := _tier(score, STARS_PER_SEASON) % themes.size()
+		if next != theme_to:
+			theme_from = theme_to
+			theme_to = next
+			theme_t = 0.0
+		_cheer(str(themes[next].name) + "!", str(_tier(score, STARS_PER_CHEER) * STARS_PER_CHEER) + " зірочок!")
+	elif _tier(score, STARS_PER_CHEER) > _tier(prev, STARS_PER_CHEER):
+		var words: Array[String] = ["Молодець!", "Супер!", "Ура!", "Чудово!", "Клас!"]
+		_cheer(words[randi() % words.size()], str(_tier(score, STARS_PER_CHEER) * STARS_PER_CHEER) + " зірочок!")
+
+
+func _cheer(title: String, sub: String) -> void:
+	cheer_t = CHEER_TIME
+	cheer_text = title
+	cheer_sub = sub
+	var view := _view()
+	var palette: Array[Color] = [
+		Color("#ff4d5a"), Color("#ffe14a"), Color("#3d8bff"), Color("#3cb44a"), Color("#c084fc"), Color("#ff9f1c"),
+	]
+	for i in 70:
+		var life := randf_range(1.6, 2.6)
+		pops.append({
+			"p": Vector2(randf() * view.x, randf_range(-80.0, -10.0)),
+			"v": Vector2(randf_range(-60.0, 60.0), randf_range(20.0, 140.0)),
+			"life": life,
+			"maxl": life,
+			"rad": randf_range(5.0, 9.0),
+			"col": palette[i % palette.size()],
+			"conf": true,
+		})
+	if cheer_sfx:
+		cheer_sfx.play()
+	_save()
+
+
+func _collect(at: Vector2, amount: int) -> void:
+	var prev := score
+	score += amount
+	total_stars += amount
+	score_pop = 1.0
+	floaters.append({"p": at + Vector2(0, -36), "life": 0.75, "txt": "+" + str(amount)})
+	_milestones(prev)
+	for i in 12:
+		var ang := TAU * float(i) / 12.0
+		var life := randf_range(0.35, 0.65)
+		pops.append({
+			"p": at,
+			"v": Vector2(cos(ang), sin(ang)) * randf_range(90.0, 230.0),
+			"life": life,
+			"maxl": life,
+			"rad": randf_range(4.0, 9.0),
+			"col": Color("#ffe14a") if i % 2 == 0 else Color.WHITE,
+		})
+	if collect_sfx:
+		collect_sfx.play()
+
+
+func _bump() -> void:
+	hurt_cd = 0.55
+	wobble = 1.0
+	shake_amp = 9.0
+	for i in 8:
+		var ang := TAU * float(i) / 8.0
+		var life := randf_range(0.25, 0.45)
+		pops.append({
+			"p": Vector2(car_x, _car_y()),
+			"v": Vector2(cos(ang), sin(ang)) * randf_range(40.0, 120.0),
+			"life": life,
+			"maxl": life,
+			"rad": randf_range(4.0, 7.0),
+			"col": Color("#ffb15a"),
+		})
+	if bump_sfx:
+		bump_sfx.play()
+
+
+# ---------------------------------------------------------------------------
+# World: decor that lives along the road
+# ---------------------------------------------------------------------------
+
+func _world() -> float:
+	return road + menu_scroll
+
+
+func _make_decor() -> void:
+	decor.clear()
+	for i in DECOR_COUNT:
+		var d: Dictionary = {}
+		_roll_decor(d, _world() + randf_range(-250.0, VIEW_DIST))
+		decor.append(d)
+
+
+## Picks what grows at world position w from the biome table (see KINDS). Never inside a river.
+func _roll_decor(d: Dictionary, w: float) -> void:
+	var wp := w
+	if _river_gap(wp) < RIVER_W * 0.5 + 60.0:
+		wp += RIVER_W + 140.0
+	d.w = wp
+	d.tint = randi() % 5
+	d.s = randf_range(0.85, 1.2)
+	d.ph = randf() * TAU
+	d.flip = randf() < 0.5
+	var bi := _biome_at(wp)
+	d.biome = bi
+	var table := _kinds(bi, wp)
+	var total := 0.0
+	for e in table:
+		total += float(e[1])
+	var r := randf() * total
+	var chosen: Array = table[0]
+	for e in table:
+		r -= float(e[1])
+		if r <= 0.0:
+			chosen = e
+			break
+	d.kind = str(chosen[0])
+	var side := int(chosen[4])
+	d.side = side if side != 0 else (-1 if randf() < 0.5 else 1)
+	var lo := float(chosen[2])
+	var hi := float(chosen[3])
+	d.off = lo + (hi - lo) * pow(randf(), 1.5)
+	if (bi == B_FOREST or bi == B_MOUNT) and str(d.kind) in ["tree", "pine", "birch", "grove"]:
+		d.s = float(d.s) * 1.2
+
+
+func _update_decor() -> void:
+	var w := _world()
+	for d in decor:
+		if float(d.w) - w < -260.0:
+			_roll_decor(d, float(d.w) + VIEW_DIST + 260.0)
+
+
+# ---------------------------------------------------------------------------
+# Perspective
+# ---------------------------------------------------------------------------
+
+func _scale_at(d: float) -> float:
+	return 1.0 / maxf(0.02, 1.0 + d / DEPTH)
+
+
+func _horizon() -> float:
+	return vs.y * HORIZON
+
+
+func _proj_y(d: float) -> float:
+	var h := vs.y * HORIZON
+	return h + (vs.y * CAR_Y - h) * _scale_at(d)
+
+
+## x is a flat x at the hero's depth (where lanes are LANE_W apart); d is distance ahead.
+func _proj(x: float, d: float) -> Vector2:
+	var s := _scale_at(d)
+	var cx := vs.x * 0.5
+	var h := vs.y * HORIZON
+	return Vector2(cx + (x - cx) * s, h + (vs.y * CAR_Y - h) * s)
+
+
+func _item_screen(it: Dictionary) -> Vector2:
+	var d := float(it.road_y) - road
+	var s := _scale_at(d)
+	return _proj(_lane_x(int(it.lane)), d) + Vector2(0, -STAR_LIFT * s)
+
+
+# ---------------------------------------------------------------------------
+# Sticker primitives. Inside a sticker, every shape is drawn twice: in the ink pass
+# (inflated by ink_w, in INK) and in the colour pass. Translucent shapes skip the ink pass.
+# ---------------------------------------------------------------------------
+
+func _sticker(fn: Callable, pos: Vector2, rot: float, sc: Vector2, line: float) -> void:
+	sk_scale = (absf(sc.x) + absf(sc.y)) * 0.5
+	draw_set_transform(base_off + pos, rot, sc)
+	if line > 0.5:
+		ink = true
+		ink_w = line / maxf(0.01, (absf(sc.x) + absf(sc.y)) * 0.5)
+		fn.call()
+		ink = false
+	fn.call()
+	draw_set_transform(base_off, 0.0, Vector2.ONE)
+	sk_scale = 1.0
+
+
+func _c(p: Vector2, r: float, col: Color) -> void:
+	if ink:
+		if col.a > 0.85:
+			_dot(p, r + ink_w, INK)
+		return
+	_dot(p, r, _g(col))
+
+
+func _poly(pts: PackedVector2Array, col: Color) -> void:
+	var n := pts.size()
+	var simple := n == 3 or (n == 4 and _convex4(pts))
+	if ink:
+		if col.a > 0.85:
+			if simple:
+				var ic := PackedColorArray([INK])
+				for o in OUT8:
+					draw_primitive(Transform2D(0.0, o * ink_w) * pts, ic, PackedVector2Array())
+			else:
+				for q in Geometry2D.offset_polygon(pts, ink_w, Geometry2D.JOIN_ROUND):
+					draw_colored_polygon(q, INK)
+		return
+	if simple:
+		draw_primitive(pts, PackedColorArray([_g(col)]), PackedVector2Array())
+	else:
+		draw_colored_polygon(pts, _g(col))
+
+
+func _line(a: Vector2, b: Vector2, col: Color, w: float) -> void:
+	if ink:
+		if col.a > 0.85:
+			draw_line(a, b, INK, w + ink_w * 2.0)
+			_dot(a, w * 0.5 + ink_w, INK)
+			_dot(b, w * 0.5 + ink_w, INK)
+		return
+	draw_line(a, b, _g(col), w)
+
+
+func _arc(c: Vector2, r: float, a0: float, a1: float, col: Color, w: float) -> void:
+	if ink:
+		if col.a > 0.85:
+			draw_arc(c, r, a0, a1, 18, INK, w + ink_w * 2.0)
+		return
+	draw_arc(c, r, a0, a1, 18, _g(col), w)
+
+
+func _rect(r: Rect2, col: Color) -> void:
+	if ink:
+		if col.a > 0.85:
+			draw_rect(r.grow(ink_w), INK)
+		return
+	draw_rect(r, _g(col))
+
+
+func _rrect(r: Rect2, rad: float, col: Color) -> void:
+	if ink:
+		if col.a > 0.85:
+			_rbox(r.grow(ink_w), rad + ink_w, INK)
+		return
+	var c := _g(col)
+	if c.a < 0.99:
+		draw_colored_polygon(_rrect_pts(r, rad), c)
+	else:
+		_rbox(r, rad, c)
+
+
+func _ell(c: Vector2, rx: float, ry: float, col: Color) -> void:
+	if ink:
+		if col.a > 0.85:
+			_oval(c, rx + ink_w, ry + ink_w, INK)
+		return
+	_oval(c, rx, ry, _g(col))
+
+
+func _cap(a: Vector2, b: Vector2, r: float, col: Color) -> void:
+	var rr := r
+	var cc := _g(col)
+	if ink:
+		if col.a <= 0.85:
+			return
+		rr = r + ink_w
+		cc = INK
+	_dot(a, rr, cc)
+	_dot(b, rr, cc)
+	if a.distance_to(b) < 0.5:
+		return
+	draw_line(a, b, cc, rr * 2.0)
+
+
+## Soft white disc texture: circles and ovals become cheap textured quads.
+var dot_tex: ImageTexture
+
+
+func _make_dot_tex() -> void:
+	var n := 128
+	var data := PackedByteArray()
+	data.resize(n * n * 4)
+	var c := float(n) * 0.5
+	var i := 0
+	for y in n:
+		for x in n:
+			var d := Vector2(float(x) + 0.5 - c, float(y) + 0.5 - c).length()
+			data[i] = 255
+			data[i + 1] = 255
+			data[i + 2] = 255
+			data[i + 3] = int(clampf(c - d, 0.0, 1.0) * 255.0)
+			i += 4
+	dot_tex = ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data))
+
+
+func _dot(p: Vector2, r: float, col: Color) -> void:
+	if dot_tex == null:
+		_make_dot_tex()
+	draw_texture_rect(dot_tex, Rect2(p.x - r, p.y - r, r * 2.0, r * 2.0), false, col)
+
+
+func _oval(c: Vector2, rx: float, ry: float, col: Color) -> void:
+	if dot_tex == null:
+		_make_dot_tex()
+	draw_texture_rect(dot_tex, Rect2(c.x - rx, c.y - ry, rx * 2.0, ry * 2.0), false, col)
+
+
+## Opaque rounded box from two rects and four discs (no polygon triangulation).
+var sk_scale := 1.0
+
+
+func _rbox(r: Rect2, rad: float, col: Color) -> void:
+	var rd := clampf(rad, 0.0, minf(r.size.x, r.size.y) * 0.5)
+	if rd * sk_scale < 1.2:
+		draw_rect(r, col)
+		return
+	draw_rect(Rect2(r.position.x + rd, r.position.y, r.size.x - rd * 2.0, r.size.y), col)
+	draw_rect(Rect2(r.position.x, r.position.y + rd, r.size.x, r.size.y - rd * 2.0), col)
+	_dot(Vector2(r.position.x + rd, r.position.y + rd), rd, col)
+	_dot(Vector2(r.end.x - rd, r.position.y + rd), rd, col)
+	_dot(Vector2(r.position.x + rd, r.end.y - rd), rd, col)
+	_dot(Vector2(r.end.x - rd, r.end.y - rd), rd, col)
+
+
+func _convex4(p: PackedVector2Array) -> bool:
+	var s0 := (p[1] - p[0]).cross(p[2] - p[1])
+	var s1 := (p[2] - p[1]).cross(p[3] - p[2])
+	var s2 := (p[3] - p[2]).cross(p[0] - p[3])
+	var s3 := (p[0] - p[3]).cross(p[1] - p[0])
+	return (s0 >= 0.0 and s1 >= 0.0 and s2 >= 0.0 and s3 >= 0.0) or (s0 <= 0.0 and s1 <= 0.0 and s2 <= 0.0 and s3 <= 0.0)
+
+
+func _rrect_pts(r: Rect2, rad: float) -> PackedVector2Array:
+	var lim := minf(r.size.x, r.size.y) * 0.5 - 0.5
+	var rd := clampf(rad, 1.0, maxf(1.0, lim))
+	var corners: Array[Vector2] = [
+		Vector2(r.end.x - rd, r.position.y + rd), Vector2(r.end.x - rd, r.end.y - rd),
+		Vector2(r.position.x + rd, r.end.y - rd), Vector2(r.position.x + rd, r.position.y + rd),
+	]
+	var pts := PackedVector2Array()
+	for k in 4:
+		var a0 := -PI * 0.5 + float(k) * PI * 0.5
+		for j in 6:
+			var a := a0 + float(j) / 5.0 * PI * 0.5
+			pts.append(corners[k] + Vector2(cos(a), sin(a)) * rd)
+	return pts
+
+
+func _ell_pts(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 24:
+		var a := TAU * float(i) / 24.0
+		pts.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return pts
+
+
+func _shadow(c: Vector2, rx: float, ry: float, alpha: float = 0.2) -> void:
+	if rx < 0.5:
+		return
+	_oval(c, rx, ry, Color(0.13, 0.1, 0.22, alpha))
+
+
+func _eyes(y: float, gap: float, r: float) -> void:
+	for sx in [-1.0, 1.0]:
+		var p := Vector2(gap * float(sx), y)
+		_c(p, r, Color.WHITE)
+		_c(p + Vector2(0, r * 0.12), r * 0.7, EYE)
+		_c(p + Vector2(-r * 0.24, -r * 0.14), r * 0.3, Color.WHITE)
+		_c(p + Vector2(r * 0.22, r * 0.34), r * 0.13, Color(1, 1, 1, 0.8))
+
+
+func _smile(c: Vector2, r: float, w: float) -> void:
+	_arc(c, r, 0.35, PI - 0.35, Color(EYE, 0.84), w)
+
+
+func _blush(y: float, gap: float, r: float) -> void:
+	_c(Vector2(-gap, y), r, Color(1, 0.45, 0.55, 0.42))
+	_c(Vector2(gap, y), r, Color(1, 0.45, 0.55, 0.42))
+
+
+func _paint(c: Color, live: bool) -> Color:
+	if not live:
+		return c
+	return c.lerp(Color.WHITE, clampf(hurt_cd * 1.3, 0.0, 0.65))
+
+
+func _paw(x: float, y: float, phase: float, r: float, color: Color) -> void:
+	var dx := sin(anim * 2.0 + phase) * 7.0
+	var p := Vector2(x + dx, y)
+	_c(p, r, color)
+	_c(p + Vector2(-r * 0.3, -r * 0.3), r * 0.3, Color(1, 1, 1, 0.35))
+
+
+func _tire(p: Vector2, w: float, h: float) -> void:
+	_rrect(Rect2(p.x - w * 0.5, p.y - h * 0.5, w, h), w * 0.42, TIRE)
+	_rrect(Rect2(p.x - w * 0.22, p.y - h * 0.32, w * 0.44, h * 0.64), w * 0.2, Color("#6c6680"))
+	if not ink:
+		var off := fmod(anim * 6.0, h * 0.3)
+		for i in 3:
+			var ty := p.y - h * 0.45 + off + float(i) * h * 0.3
+			if ty < p.y + h * 0.42:
+				draw_line(Vector2(p.x - w * 0.5, ty), Vector2(p.x - w * 0.24, ty), Color(0, 0, 0, 0.25), 2.0)
+				draw_line(Vector2(p.x + w * 0.24, ty), Vector2(p.x + w * 0.5, ty), Color(0, 0, 0, 0.25), 2.0)
+
+
+func _star_pts(r: float, inner: float, off: Vector2 = Vector2.ZERO) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 10:
+		var ang := float(i) * PI / 5.0 - PI / 2.0
+		var rad := r if i % 2 == 0 else r * inner
+		pts.append(off + Vector2(cos(ang), sin(ang)) * rad)
+	return pts
+
+
+# ---------------------------------------------------------------------------
+# Drawing: frame
+# ---------------------------------------------------------------------------
+
+func _draw() -> void:
+	vs = _view()
+	var view := vs
+	if picking or not car_ready:
+		_draw_menu(view)
+		return
+	var kick := Vector2(sin(shake_t), cos(shake_t * 1.3)) * shake_amp
+	base_off = kick
+	draw_set_transform(kick, 0.0, Vector2.ONE)
+	_draw_world(true)
+	var car_pos := Vector2(car_x + edge, _car_y())
+	_draw_aura(car_pos)
+	var lean := clampf((_lane_x(lane) - car_x) / LANE_W, -1.0, 1.0) * 0.2
+	var tilt := lean + sin(wobble_t) * wobble * 0.32
+	if _has_sprites(_hero()):
+		_hero_shadow(_hero(), car_pos, HERO_SC, _hop())
+		var loop := anim / TAU * (6.0 if bool(_hero().run) else 12.0)
+		var flash := clampf(hurt_cd * 1.3, 0.0, 0.65) * 1.6
+		_hero_sprite(_hero(), "back", int(loop), car_pos + Vector2(0, _hop()), HERO_SC, tilt * 0.6,
+			Color(1.0 + flash, 1.0 + flash, 1.0 + flash) * _hero_light())
+	else:
+		var bob := absf(sin(anim * 2.0)) * -8.0 if bool(_hero().run) else 0.0
+		_hero_shadow(_hero(), car_pos, HERO_SC, _hop() + bob)
+		_sticker(_draw_hero.bind(_hero(), true), car_pos + Vector2(0, bob + _hop()), tilt, Vector2.ONE * HERO_SC, 4.0)
+	base_off = Vector2.ZERO
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_weather()
+	_draw_fx()
+	if say_t > 0.0:
+		_draw_bubble(car_pos + Vector2(0, -112.0 + _hop()), str(_hero().say), clampf(say_t / 0.3, 0.0, 1.0))
+	_draw_hud(view)
+	_draw_switch_hint(view)
+	_draw_cheer(view)
+
+
+func _draw_world(with_items: bool) -> void:
+	grading = true
+	_draw_sky()
+	_draw_hills()
+	_draw_ground()
+	if with_items:
+		_draw_beams()
+	_draw_decor_all()
+	_draw_fireflies()
+	grading = false
+	if with_items:
+		_draw_items()
+	_draw_haze()
+
+
+func _draw_sky() -> void:
+	var h := _horizon()
+	var my := h * 0.6
+	draw_polygon(
+		PackedVector2Array([Vector2(-30, -30), Vector2(vs.x + 30, -30), Vector2(vs.x + 30, my), Vector2(-30, my)]),
+		PackedColorArray([sky_top_now, sky_top_now, sky_mid_now, sky_mid_now]))
+	draw_polygon(
+		PackedVector2Array([Vector2(-30, my), Vector2(vs.x + 30, my), Vector2(vs.x + 30, h + 4), Vector2(-30, h + 4)]),
+		PackedColorArray([sky_mid_now, sky_mid_now, sky_bot_now, sky_bot_now]))
+	var was := grading
+	grading = false
+	_draw_sky_stars(h)
+	_draw_sun_moon(h)
+	grading = was
+	for i in 5:
+		var span := vs.x + 360.0
+		var x := fmod(float(i) * 331.0 + clock * (8.0 + float(i) * 2.0), span) - 180.0
+		var y := 46.0 + float((i * 37) % 5) * 22.0
+		var s := 0.55 + float((i * 53) % 4) * 0.14
+		_sticker(_d_cloud, Vector2(x, y), 0.0, Vector2(s, s), 3.0)
+
+
+func _draw_hills() -> void:
+	var h := _horizon()
+	var wm := _bw(B_MOUNT)
+	if wm > 0.01:
+		_draw_peaks(h, wm)
+	var far := PackedVector2Array()
+	var near := PackedVector2Array()
+	var x := -40.0
+	while x <= vs.x + 40.0:
+		far.append(Vector2(x, _hfar(x)))
+		near.append(Vector2(x, _hnear(x)))
+		x += 20.0
+	var near_line := near.duplicate()
+	far.append(Vector2(vs.x + 40.0, h + 6.0))
+	far.append(Vector2(-40.0, h + 6.0))
+	near.append(Vector2(vs.x + 40.0, h + 6.0))
+	near.append(Vector2(-40.0, h + 6.0))
+	draw_colored_polygon(far, _g(_tc("hill_far")))
+	var wf := _bw(B_FOREST)
+	if wf > 0.01:
+		_treeline(true, wf)
+	var wv := _bw(B_VILLAGE)
+	if wv > 0.01:
+		_far_village(wv)
+	var wt := _bw(B_TOWN)
+	if wt > 0.01:
+		_skyline(h, wt)
+	var hn := _g(_tc("hill_near"))
+	# Little round trees on the near hills.
+	var wr := clampf(_bw(B_MEADOW) + 0.7 * (_bw(B_VILLAGE) + _bw(B_FARM) + _bw(B_LAKE)) + 0.4 * wm, 0.0, 1.0)
+	if wr > 0.01:
+		for i in 14:
+			var tx := (float(i) + 0.5) / 14.0 * vs.x + sin(float(i) * 7.3) * 30.0
+			if absf(tx - vs.x * 0.5) < 120.0:
+				continue
+			var ta := wr * (1.0 - lake_w * smoothstep(vs.x * 0.5, vs.x * 0.62, tx))
+			if ta < 0.02:
+				continue
+			var ty := _hnear(tx) + 4.0
+			var tr := 9.0 + float(i % 3) * 3.0
+			draw_circle(Vector2(tx, ty - tr), tr + 2.0, Color(hn.darkened(0.25), ta))
+			draw_circle(Vector2(tx, ty - tr), tr, Color(_g(_leaf(i % 3).lerp(_tc("hill_near"), 0.35)), ta))
+	var wfa := _bw(B_FARM)
+	if wfa > 0.01:
+		_far_farm(wfa)
+	draw_colored_polygon(near, hn)
+	if wf > 0.01:
+		_treeline(false, wf)
+	if wfa > 0.01:
+		var furrow := Color(hn.darkened(0.12), 0.6 * wfa)
+		for j in 3:
+			var line := PackedVector2Array()
+			for p in near_line:
+				line.append(p + Vector2(0, 7.0 + 7.0 * float(j)))
+			draw_polyline(line, furrow, 2.0)
+	if wv > 0.01:
+		_far_windmill(wv)
+	if lake_w > 0.01:
+		var wc := _g(_tc("water"))
+		wc.a = lake_w
+		draw_rect(Rect2(vs.x * 0.56, h - 3.0, vs.x * 0.5, 9.0), wc)
+		var sail := Color(_g(Color.WHITE), lake_w)
+		for sx: float in [0.7, 0.86]:
+			var sp := Vector2(vs.x * sx + sin(clock * 0.2 + sx * 9.0) * 20.0, h - 2.0)
+			draw_colored_polygon(PackedVector2Array([sp, sp + Vector2(8, 0), sp + Vector2(1, -13)]), sail)
+
+
+func _draw_haze() -> void:
+	var h := _horizon()
+	var c := sky_bot_now
+	var c0 := Color(c, 0.0)
+	var c1 := Color(c, 0.74 - 0.2 * night)
+	draw_polygon(
+		PackedVector2Array([Vector2(-30, h - 40), Vector2(vs.x + 30, h - 40), Vector2(vs.x + 30, h), Vector2(-30, h)]),
+		PackedColorArray([c0, c0, c1, c1]))
+	draw_polygon(
+		PackedVector2Array([Vector2(-30, h), Vector2(vs.x + 30, h), Vector2(vs.x + 30, h + 72), Vector2(-30, h + 72)]),
+		PackedColorArray([c1, c1, c0, c0]))
+
+
+func _quad(xa: float, xb: float, d0: float, d1: float, col: Color) -> void:
+	draw_primitive(PackedVector2Array([_proj(xa, d0), _proj(xb, d0), _proj(xb, d1), _proj(xa, d1)]), PackedColorArray([col]), PackedVector2Array())
+
+
+func _draw_ground() -> void:
+	var h := _horizon()
+	var run := bool(_hero().run)
+	var w := _world()
+	var base_i := int(floor(w / SEG))
+	var phase := w - float(base_i) * SEG
+	var b := _road_bounds()
+	var g2 := _g(_tc("ground2"))
+	var verge := _g(_tc("verge"))
+	var road_a := _g(Color("#f2dba6") if run else Color("#5f6878"))
+	var road_b := _g(Color("#ebd197") if run else Color("#677181"))
+	var edge_a := _g(Color("#d9b36f") if run else Color("#ff5d6c"))
+	var edge_b := _g(Color("#cfa864") if run else Color("#fff7f0"))
+	var dash := _g(Color("#c99f5d") if run else Color("#fff4b8"))
+	road_cols = [road_a, road_b, edge_a, edge_b, dash]
+	draw_rect(Rect2(-30, h, vs.x + 60, vs.y - h + 60), _g(_tc("ground")))
+	var n := -1
+	var d0 := -SEG - phase
+	var last := d0
+	while n < 300:
+		var d1 := d0 + SEG
+		var y0 := _proj_y(d0)
+		var y1 := _proj_y(d1)
+		var even := posmod(base_i + n, 2) == 0
+		if not even:
+			draw_rect(Rect2(-30, y1, vs.x + 60, y0 - y1), g2)
+		_quad(b.x - VERGE, b.x, d0, d1, verge)
+		_quad(b.y, b.y + VERGE, d0, d1, verge)
+		_quad(b.x, b.y, d0, d1, road_a if even else road_b)
+		_quad(b.x, b.x + KERB, d0, d1, edge_a if even else edge_b)
+		_quad(b.y - KERB, b.y, d0, d1, edge_a if even else edge_b)
+		for i in range(1, LANES):
+			var lx := (_lane_x(i - 1) + _lane_x(i)) * 0.5
+			if run:
+				for j in 2:
+					var pd := d0 + SEG * (0.25 + 0.5 * float(j))
+					var s := _scale_at(pd)
+					var pp := _proj(lx + (8.0 if (base_i + n + j) % 2 == 0 else -8.0), pd)
+					draw_colored_polygon(_ell_pts(pp, 9.0 * s, 4.5 * s), dash)
+			elif even:
+				_quad(lx - 7.0, lx + 7.0, d0 + SEG * 0.12, d0 + SEG * 0.78, dash)
+		last = d1
+		if y0 - y1 < 1.2:
+			break
+		d0 = d1
+		n += 1
+	var tip := Vector2(vs.x * 0.5, h)
+	draw_colored_polygon(PackedVector2Array([_proj(b.x - VERGE, last), _proj(b.y + VERGE, last), tip]), verge)
+	draw_colored_polygon(PackedVector2Array([_proj(b.x, last), _proj(b.y, last), tip]), road_a)
+	_draw_biome_ground(w, -SEG - phase, b)
+	_draw_rivers(w, -SEG - phase, b, run)
+	_draw_tufts(w, b)
+
+
+func _draw_decor_all() -> void:
+	var w := _world()
+	var b := _road_bounds()
+	var winter := _season() == "snow"
+	draw_list.clear()
+	for d in decor:
+		var dist := float(d.w) - w
+		if dist >= -250.0 and dist <= VIEW_DIST and str(d.kind) != "":
+			draw_list.append(d)
+	_rhythm(draw_list, w)
+	draw_list.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p.w) > float(q.w))
+	for d in draw_list:
+		_draw_thing(d, w, b, winter)
+
+
+func _draw_items() -> void:
+	var car_pos := Vector2(car_x + edge, _car_y())
+	items.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p.road_y) > float(q.road_y))
+	for it in items:
+		var d := float(it.road_y) - road
+		if d > VIEW_DIST:
+			continue
+		var s := _scale_at(d)
+		var g := _proj(_lane_x(int(it.lane)), d)
+		if g.y > vs.y + 120.0:
+			continue
+		var kind := str(it.kind)
+		if kind == "cone":
+			_shadow(g + Vector2(0, 2.0 * s), 28.0 * s, 8.0 * s)
+			_sticker(_d_cone, g, 0.0, Vector2(s, s), 3.6 * s)
+			continue
+		var pull := float(it.get("pull", 0.0))
+		var bob := sin(clock * 3.0 + float(it.road_y) * 0.013) * 6.0
+		var p := g + Vector2(0, (-STAR_LIFT + bob) * s)
+		var sc := s
+		if pull > 0.0:
+			p = p.lerp(car_pos + Vector2(0, -40), pull * pull)
+			sc = lerpf(s, 0.7, pull)
+		else:
+			_shadow(g, 24.0 * s, 7.0 * s, 0.16)
+		var wob := sin(clock * 2.2 + float(it.lane) * 1.7) * 0.14
+		if kind == "rainbow":
+			var hue := fmod(clock * 0.5, 1.0)
+			_dot(p, STAR_R * 1.9 * sc, Color.from_hsv(hue, 0.5, 1.0, 0.16))
+			_dot(p, STAR_R * 1.4 * sc, Color.from_hsv(fmod(hue + 0.3, 1.0), 0.5, 1.0, 0.24))
+			_sticker(_d_rainbow.bind(STAR_R * 1.18), p, wob, Vector2(sc, sc), 4.2 * sc)
+		else:
+			if night > 0.05:
+				_dot(p, STAR_R * 2.4 * sc, Color(1, 0.85, 0.3, 0.16 * night))
+			_dot(p, STAR_R * (1.25 + 0.4 * night) * sc, Color(1, 1, 0.85, 0.22).lerp(Color(1, 0.9, 0.45, 0.4), night))
+			_sticker(_d_star.bind(STAR_R, true), p, wob, Vector2(sc, sc), 4.2 * sc)
+			var tw := 0.5 + 0.5 * sin(clock * 5.0 + float(it.road_y))
+			if tw > 0.55:
+				_sparkle(p + Vector2(STAR_R * 0.9, -STAR_R * 0.8) * sc, 9.0 * sc * tw, Color(1, 1, 1, 0.9))
+
+
+func _sparkle(c: Vector2, r: float, col: Color) -> void:
+	if r < 0.8:
+		return
+	var t := r * 0.28
+	draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0, -r), c + Vector2(t, -t), c + Vector2(r, 0), c + Vector2(t, t),
+		c + Vector2(0, r), c + Vector2(-t, t), c + Vector2(-r, 0), c + Vector2(-t, -t),
+	]), col)
+
+
+func _draw_aura(c: Vector2) -> void:
+	if magnet_t <= 0.0:
+		return
+	if magnet_t < 1.5 and fmod(magnet_t, 0.3) > 0.18:
+		return
+	var center := c + Vector2(0, -6)
+	draw_circle(center, 92.0, Color(1, 1, 1, 0.14))
+	draw_arc(center, 84.0, 0.0, TAU, 48, Color(INK, 0.85), 16.0, true)
+	for s in 6:
+		var a0 := shown * 2.5 + float(s) * TAU / 6.0
+		draw_arc(center, 84.0, a0, a0 + TAU / 6.0 + 0.02, 10, Color.from_hsv(float(s) / 6.0, 0.7, 1.0), 10.0, true)
+	for i in 4:
+		var a := -shown * 3.0 + float(i) * TAU / 4.0
+		_sparkle(center + Vector2(cos(a), sin(a)) * 104.0, 9.0, Color(1, 1, 1, 0.9))
+
+
+func _hero_shadow(h: Dictionary, at: Vector2, sc: float, lift: float) -> void:
+	var k := clampf(1.0 + lift / 80.0, 0.6, 1.0)
+	if _has_sprites(h):
+		var g := at + Vector2(0, SPRITE_GROUND * sc)
+		if bool(h.run):
+			_shadow(g, 50.0 * sc * k, 14.0 * sc * k, 0.24)
+		else:
+			_shadow(g + Vector2(0, -4.0 * sc), 72.0 * sc * k, 20.0 * sc * k, 0.24)
+		return
+	if bool(h.run):
+		_shadow(at + Vector2(0, 40.0 * sc), 40.0 * sc * k, 12.0 * sc * k, 0.22)
+	else:
+		_shadow(at + Vector2(5.0 * sc, 12.0 * sc), 50.0 * sc * k, 72.0 * sc * k, 0.2)
+
+
+# ---------------------------------------------------------------------------
+# Sky stickers
+# ---------------------------------------------------------------------------
+
+func _d_sun() -> void:
+	for i in 10:
+		var a := clock * 0.3 + float(i) * TAU / 10.0
+		var dir := Vector2(cos(a), sin(a))
+		var side := dir.orthogonal() * 9.0
+		_poly(PackedVector2Array([dir * 44.0 + side, dir * 62.0, dir * 44.0 - side]), Color("#ffc93a"))
+	_c(Vector2.ZERO, 42.0, Color("#ffd84a"))
+	_c(Vector2(0, 4), 36.0, Color("#ffe470"))
+	_c(Vector2(-16, -18), 9.0, Color(1, 1, 1, 0.55))
+	_arc(Vector2(-13, -2), 6.0, PI + 0.4, TAU - 0.4, EYE, 3.5)
+	_arc(Vector2(13, -2), 6.0, PI + 0.4, TAU - 0.4, EYE, 3.5)
+	_smile(Vector2(0, 6), 12.0, 3.5)
+	_blush(10.0, 24.0, 6.0)
+
+
+func _d_cloud() -> void:
+	_c(Vector2(-38, 8), 22.0, Color.WHITE)
+	_c(Vector2(-12, -6), 30.0, Color.WHITE)
+	_c(Vector2(22, -2), 26.0, Color.WHITE)
+	_c(Vector2(46, 10), 18.0, Color.WHITE)
+	_rrect(Rect2(-58, 4, 120, 26), 13.0, Color.WHITE)
+	if not ink:
+		_fill(_rrect_pts(Rect2(-54, 18, 112, 12), 6.0), _g(Color("#e2efff")))
+		_dot(Vector2(-20, -18), 8.0, Color(1, 1, 1, 0.9))
+
+
+# ---------------------------------------------------------------------------
+# Roadside stickers (origin = the point that stands on the ground)
+# ---------------------------------------------------------------------------
+
+func _d_tree(tint: int) -> void:
+	_rrect(Rect2(-8, -46, 16, 48), 6.0, Color("#9b6a43"))
+	_c(Vector2(0, -78), 36.0, _leaf(0))
+	_c(Vector2(-24, -58), 23.0, _leaf(1))
+	_c(Vector2(24, -56), 22.0, _leaf(1))
+	_c(Vector2(-4, -100), 22.0, _leaf(2))
+	_c(Vector2(10, -84), 18.0, _leaf(2))
+	if ink:
+		return
+	_dot(Vector2(-14, -96), 9.0, Color(1, 1, 1, 0.3))
+	if _season() == "snow":
+		_snowtop(Vector2(-4, -100), 22.0)
+		_snowtop(Vector2(0, -78), 36.0)
+	if _season() == "" and tint % 2 == 0:
+		for q in [Vector2(-20, -66), Vector2(16, -74), Vector2(2, -56), Vector2(-6, -88)]:
+			_dot(q, 5.0, _g(Color("#ff4d5a")))
+			_dot(q + Vector2(-1.5, -1.5), 1.6, Color(1, 1, 1, 0.7))
+
+
+func _d_pine(winter: bool) -> void:
+	_rect(Rect2(-6, -16, 12, 18), Color("#8a5a36"))
+	var tiers: Array[Vector3] = [Vector3(38, -12, 54), Vector3(31, -42, 48), Vector3(23, -70, 42)]
+	var dark := Color("#2f8f5b")
+	var light := Color("#46ad70")
+	for t in tiers:
+		_poly(PackedVector2Array([Vector2(-t.x, t.y), Vector2(t.x, t.y), Vector2(0, t.y - t.z)]), dark)
+	if ink:
+		return
+	for t in tiers:
+		_fill(PackedVector2Array([
+			Vector2(-t.x * 0.15, t.y - 4.0), Vector2(t.x * 0.75, t.y - 4.0), Vector2(0, t.y - t.z + 6.0),
+		]), _g(light))
+		if winter:
+			_fill(PackedVector2Array([
+				Vector2(-t.x * 0.42, t.y - t.z * 0.55), Vector2(t.x * 0.42, t.y - t.z * 0.55), Vector2(0, t.y - t.z),
+			]), _g(Color.WHITE))
+
+
+func _d_bush(tint: int) -> void:
+	_c(Vector2(0, -20), 22.0, _leaf(0))
+	_c(Vector2(-18, -12), 16.0, _leaf(1))
+	_c(Vector2(18, -12), 16.0, _leaf(1))
+	_c(Vector2(-4, -32), 12.0, _leaf(2))
+	_rrect(Rect2(-32, -14, 64, 16), 8.0, _leaf(1))
+	if ink:
+		return
+	_dot(Vector2(-8, -30), 5.0, Color(1, 1, 1, 0.3))
+	if _season() == "snow":
+		return
+	var berry := Color("#ff6b9a") if tint % 2 == 0 else Color("#ffe14a")
+	for q in [Vector2(-10, -18), Vector2(8, -24), Vector2(14, -10), Vector2(-20, -8)]:
+		_dot(q, 3.6, _g(berry))
+
+
+func _d_flowers(tint: int) -> void:
+	var colors: Array[Color] = [
+		Color("#ff6b9a"), Color("#ffe14a"), Color("#c084fc"), Color("#ff8a5b"), Color("#ffffff"),
+	]
+	var spots: Array[Vector2] = [Vector2(-16, -22), Vector2(12, -30), Vector2(2, -14)]
+	for k in spots.size():
+		var p := spots[k]
+		var petal := colors[(tint + k) % colors.size()]
+		_line(Vector2(p.x, 0), p, Color("#3d9a4c"), 3.0)
+		for i in 5:
+			var ang := float(i) * TAU / 5.0 - PI / 2.0
+			_c(p + Vector2(cos(ang), sin(ang)) * 7.0, 5.0, petal)
+		_c(p, 4.0, Color("#ffd23f"))
+	_ell(Vector2(-6, -3), 10.0, 4.0, Color("#4fb05a"))
+	_ell(Vector2(10, -3), 9.0, 4.0, Color("#4fb05a"))
+
+
+func _d_mushroom() -> void:
+	_rrect(Rect2(-7, -20, 14, 22), 6.0, Color("#fff4e6"))
+	var cap := PackedVector2Array()
+	for i in 13:
+		var a := PI + float(i) * PI / 12.0
+		cap.append(Vector2(cos(a) * 20.0, -18.0 + sin(a) * 18.0))
+	_poly(cap, Color("#ff4d5a"))
+	if ink:
+		return
+	_dot(Vector2(-8, -26), 3.6, _g(Color.WHITE))
+	_dot(Vector2(6, -30), 3.0, _g(Color.WHITE))
+	_dot(Vector2(11, -22), 2.4, _g(Color.WHITE))
+	_dot(Vector2(-3, -10), 1.6, EYE)
+	_dot(Vector2(3, -10), 1.6, EYE)
+
+
+func _d_rock(winter: bool) -> void:
+	_c(Vector2(-4, -12), 16.0, Color("#aab6c4"))
+	_c(Vector2(10, -8), 12.0, Color("#c3cdd8"))
+	_rrect(Rect2(-22, -10, 44, 12), 6.0, Color("#aab6c4"))
+	if ink:
+		return
+	_dot(Vector2(-10, -18), 4.5, Color(1, 1, 1, 0.5))
+	if winter:
+		_oval(Vector2(-3, -24), 13.0, 6.0, _g(Color.WHITE))
+
+
+func _d_house(tint: int, winter: bool) -> void:
+	var walls: Array[Color] = [Color("#fff1d6"), Color("#ffe0e6"), Color("#e2f1ff"), Color("#fff6b8"), Color("#e8ffe0")]
+	var roofs: Array[Color] = [Color("#ff5d5d"), Color("#4a90e2"), Color("#ff8a3d"), Color("#8e6bd8"), Color("#e84a7f")]
+	_rect(Rect2(18, -96, 12, 30), Color("#a0705a"))
+	_rect(Rect2(-36, -56, 72, 56), walls[tint % walls.size()])
+	_poly(PackedVector2Array([Vector2(-46, -52), Vector2(46, -52), Vector2(0, -96)]), roofs[tint % roofs.size()])
+	_rrect(Rect2(-9, -30, 18, 30), 6.0, Color("#b67a4f"))
+	_win(Rect2(-30, -42, 16, 16), 3.0, tint * 3 + 1)
+	_win(Rect2(14, -42, 16, 16), 3.0, tint * 3 + 2)
+	if ink:
+		return
+	_dot(Vector2(5, -15), 2.0, _g(Color("#ffd23f")))
+	if winter:
+		_fill(PackedVector2Array([
+			Vector2(-30, -60), Vector2(30, -60), Vector2(0, -92),
+		]), _g(Color.WHITE))
+	elif tint % 2 == 1:
+		for i in 3:
+			var t := fmod(clock * 0.45 + float(i) / 3.0, 1.0)
+			_dot(Vector2(24.0 + t * 14.0, -100.0 - t * 48.0), 4.0 + t * 8.0, Color(1, 1, 1, 0.5 * (1.0 - t)))
+
+
+func _d_snowman() -> void:
+	_c(Vector2(0, -18), 19.0, Color.WHITE)
+	_c(Vector2(0, -46), 14.0, Color("#f8fbff"))
+	_rrect(Rect2(-13, -36, 26, 7), 3.0, Color("#ff4d5a"))
+	_rrect(Rect2(6, -36, 7, 18), 3.0, Color("#ff4d5a"))
+	_rrect(Rect2(-10, -66, 20, 8), 2.0, Color("#3b3548"))
+	_rrect(Rect2(-7, -80, 14, 16), 2.0, Color("#3b3548"))
+	if ink:
+		return
+	_dot(Vector2(-5, -49), 2.2, EYE)
+	_dot(Vector2(5, -49), 2.2, EYE)
+	_fill(PackedVector2Array([Vector2(0, -46), Vector2(0, -41), Vector2(12, -43)]), _g(Color("#ff8a2a")))
+	_dot(Vector2(0, -22), 2.2, EYE)
+	_dot(Vector2(0, -12), 2.2, EYE)
+
+
+func _d_butterfly(tint: int, phase: float) -> void:
+	var flap := absf(sin(clock * 9.0 + phase)) * 0.7 + 0.3
+	var y := -54.0 + sin(clock * 2.0 + phase) * 8.0
+	var col := Color("#ff6b9a") if tint % 2 == 0 else Color("#8d6bff")
+	_ell(Vector2(-12.0 * flap, y - 6), 13.0 * flap, 11.0, col)
+	_ell(Vector2(12.0 * flap, y - 6), 13.0 * flap, 11.0, col)
+	_ell(Vector2(-9.0 * flap, y + 8), 9.0 * flap, 8.0, col.lightened(0.2))
+	_ell(Vector2(9.0 * flap, y + 8), 9.0 * flap, 8.0, col.lightened(0.2))
+	_cap(Vector2(0, y - 10), Vector2(0, y + 12), 3.0, Color("#3b3548"))
+
+
+# ---------------------------------------------------------------------------
+# Item stickers
+# ---------------------------------------------------------------------------
+
+func _d_star(r: float, face: bool) -> void:
+	_poly(_star_pts(r, 0.56), Color("#ffb21f"))
+	_poly(_star_pts(r * 0.8, 0.56, Vector2(0, -r * 0.06)), Color("#ffde45"))
+	if ink:
+		return
+	draw_colored_polygon(_star_pts(r * 0.3, 0.56, Vector2(-r * 0.22, -r * 0.3)), Color(1, 1, 1, 0.55))
+	if face:
+		_star_face(r)
+
+
+func _star_face(r: float) -> void:
+	var e := r * 0.1
+	for sx in [-1.0, 1.0]:
+		var p := Vector2(r * 0.19 * float(sx), -r * 0.02)
+		_dot(p, e, EYE)
+		_dot(p + Vector2(-e * 0.35, -e * 0.35), e * 0.4, Color.WHITE)
+	draw_arc(Vector2(0, r * 0.1), r * 0.12, 0.3, PI - 0.3, 10, EYE, maxf(1.0, r * 0.055))
+	_dot(Vector2(-r * 0.36, r * 0.12), r * 0.08, Color(1, 0.45, 0.5, 0.5))
+	_dot(Vector2(r * 0.36, r * 0.12), r * 0.08, Color(1, 0.45, 0.5, 0.5))
+
+
+func _d_rainbow(r: float) -> void:
+	var h0 := fmod(clock * 0.5, 1.0)
+	for i in 6:
+		var a := clock * 2.0 + float(i) * TAU / 6.0
+		_c(Vector2(cos(a), sin(a)) * r * 1.3, r * 0.12, Color.from_hsv(float(i) / 6.0, 0.6, 1.0))
+	_poly(_star_pts(r, 0.56), Color.from_hsv(h0, 0.72, 1.0))
+	_poly(_star_pts(r * 0.74, 0.56), Color.from_hsv(fmod(h0 + 0.33, 1.0), 0.6, 1.0))
+	_poly(_star_pts(r * 0.46, 0.56), Color.from_hsv(fmod(h0 + 0.66, 1.0), 0.45, 1.0))
+	if ink:
+		return
+	_star_face(r)
+
+
+func _d_cone() -> void:
+	_rrect(Rect2(-26, -12, 52, 14), 5.0, Color("#e8641a"))
+	_poly(PackedVector2Array([Vector2(-18, -10), Vector2(18, -10), Vector2(6, -62), Vector2(-6, -62)]), Color("#ff8a2a"))
+	_c(Vector2(0, -62), 6.0, Color("#ff8a2a"))
+	_poly(PackedVector2Array([Vector2(-15, -22), Vector2(15, -22), Vector2(12, -34), Vector2(-12, -34)]), Color("#fff8ee"))
+	_poly(PackedVector2Array([Vector2(-10, -44), Vector2(10, -44), Vector2(8, -52), Vector2(-8, -52)]), Color("#fff8ee"))
+	if not ink:
+		draw_line(Vector2(-7, -14), Vector2(-3, -56), Color(1, 1, 1, 0.45), 3.0)
+
+
+# ---------------------------------------------------------------------------
+# Heroes (origin = centre; vehicles seen from above, the rest stand facing us)
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Hero sprites, pre-rendered in Blender (art/blender -> assets/heroes/<id>/).
+# "back" frames are the driving / running loop, "front" frames the menu idle loop.
+# Heroes without sprites fall back to the hand-drawn stickers below.
+# ---------------------------------------------------------------------------
+
+func _tex(path: String) -> Texture2D:
+	var img: Image = null
+	if ResourceLoader.exists(path):
+		var t := load(path) as Texture2D
+		if t != null:
+			img = t.get_image()
+	if img == null and FileAccess.file_exists(path):
+		img = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _hero_frames(id: String, view: String) -> Array:
+	var key := id + "/" + view
+	if sprites.has(key):
+		return sprites[key]
+	var list: Array = []
+	for i in 32:
+		var t := _tex("res://assets/heroes/%s/%s_%d.png" % [id, view, i])
+		if t == null:
+			break
+		list.append(t)
+	sprites[key] = list
+	return list
+
+
+func _has_sprites(h: Dictionary) -> bool:
+	return not _hero_frames(str(h.id), "front").is_empty()
+
+
+## Normalised (0..1) sprite position of the ground point under the hero.
+func _hero_anchor(id: String, view: String) -> Vector2:
+	var key := id + "/meta"
+	if not sprites.has(key):
+		var meta: Dictionary = {}
+		var f := FileAccess.open("res://assets/heroes/%s/meta.json" % id, FileAccess.READ)
+		if f != null:
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			if parsed is Dictionary:
+				meta = parsed
+		sprites[key] = meta
+	var m: Dictionary = sprites[key]
+	var res: float = float(m.get("res", 384.0))
+	var views: Dictionary = m.get("views", {})
+	var v: Dictionary = views.get(view, {})
+	var a: Array = v.get("anchor", [res * 0.5, res * 0.8])
+	return Vector2(float(a[0]), float(a[1])) / res
+
+
+## Draws a hero sprite. `at` and `sc` mean the same as for the old stickers (hero centre and
+## scale); the sprite's ground point lands SPRITE_GROUND * sc below `at`.
+func _hero_sprite(h: Dictionary, view: String, frame: int, at: Vector2, sc: float, rot: float, tint: Color) -> bool:
+	var id := str(h.id)
+	var frames := _hero_frames(id, view)
+	if frames.is_empty():
+		return false
+	var tex: Texture2D = frames[posmod(frame, frames.size())]
+	var size := SPRITE_PX
+	var a := _hero_anchor(id, view) * size
+	var s := sc * (RUNNER_BOOST if bool(h.run) and sc > 0.5 else 1.0)
+	draw_set_transform(base_off + at + Vector2(0, SPRITE_GROUND * sc), rot, Vector2(s, s))
+	draw_texture_rect(tex, Rect2(-a, Vector2(size, size)), false, tint)
+	draw_set_transform(base_off, 0.0, Vector2.ONE)
+	return true
+
+
+## Small hero picture centred in a round badge at `c`; k scales it.
+func _hero_icon(h: Dictionary, c: Vector2, k: float) -> bool:
+	var tall := bool(h.run) or str(h.id) == "bike"
+	var sc := ICON_SC * k * (0.78 if tall else 1.0)
+	var lift := (6.0 if tall else -14.0) * k
+	return _hero_sprite(h, "front", 0, c + Vector2(0, lift), sc, 0.0, Color.WHITE)
+
+
+func _front_frame() -> int:
+	return int(clock * 3.0)
+
+
+## Colour multiplier for hero sprites (lets the world's lighting tint them a little).
+func _hero_light() -> Color:
+	return Color.WHITE.lerp(night_tint(), 0.75)
+
+
+func _draw_hero(h: Dictionary, live: bool) -> void:
+	var id := str(h.id)
+	var col: Color = h.color
+	match id:
+		"car":
+			_draw_car(col, live, "stripe")
+		"race":
+			_draw_car(col, live, "race")
+		"taxi":
+			_draw_car(col, live, "taxi")
+		"police":
+			_draw_car(col, live, "police")
+		"bus":
+			_draw_bus(col, live)
+		"tractor":
+			_draw_tractor(col, live)
+		"fire":
+			_draw_fire(col, live)
+		"bike":
+			_draw_bike(col, live)
+		"truck":
+			_draw_truck(col, live)
+		"kid":
+			_draw_kid(col, live)
+		"dog":
+			_draw_dog(col, live)
+		"cat":
+			_draw_cat(col, live)
+		"bunny":
+			_draw_bunny(col, live)
+		"duck":
+			_draw_duck(col, live)
+		"dino":
+			_draw_dino(col, live)
+		"bear":
+			_draw_bear(col, live)
+		"frog":
+			_draw_frog(col, live)
+		"fox":
+			_draw_fox(col, live)
+		"panda":
+			_draw_panda(live)
+		"penguin":
+			_draw_penguin(live)
+		_:
+			_draw_car(col, live, "stripe")
+
+
+func _headlights(y: float, gap: float, r: float) -> void:
+	_c(Vector2(-gap, y), r, Color("#fff6c2"))
+	_c(Vector2(gap, y), r, Color("#fff6c2"))
+	if not ink:
+		draw_circle(Vector2(-gap - r * 0.3, y - r * 0.3), r * 0.35, Color.WHITE)
+		draw_circle(Vector2(gap - r * 0.3, y - r * 0.3), r * 0.35, Color.WHITE)
+
+
+func _draw_car(col: Color, live: bool, kind: String) -> void:
+	var body := _paint(col, live)
+	var roof := body.lightened(0.14)
+	if kind == "police":
+		roof = Color("#ffffff")
+	for wp in [Vector2(-36, -30), Vector2(36, -30), Vector2(-36, 30), Vector2(36, 30)]:
+		_tire(wp, 16.0, 28.0)
+	if kind == "race":
+		_rrect(Rect2(-46, 44, 92, 14), 6.0, body.darkened(0.25))
+	_rrect(Rect2(-34, -62, 68, 120), 30.0, body)
+	if kind == "police":
+		_rect(Rect2(-34, -4, 68, 22), Color("#2f6fed"))
+	_rrect(Rect2(-26, -32, 52, 22), 9.0, GLASS)
+	_rrect(Rect2(-27, -10, 54, 40), 13.0, roof)
+	_rrect(Rect2(-23, 33, 46, 11), 5.0, GLASS)
+	_headlights(-55.0, 18.0, 6.0)
+	_rrect(Rect2(-28, 50, 13, 6), 3.0, Color("#ff4d6a"))
+	_rrect(Rect2(15, 50, 13, 6), 3.0, Color("#ff4d6a"))
+	if not ink:
+		draw_line(Vector2(-18, -28), Vector2(-8, -14), Color(1, 1, 1, 0.75), 3.0)
+		draw_colored_polygon(_rrect_pts(Rect2(-28, -56, 8, 40), 4.0), Color(1, 1, 1, 0.22))
+	match kind:
+		"stripe":
+			_rect(Rect2(-6, -60, 12, 28), Color.WHITE)
+			_rect(Rect2(-6, 44, 12, 12), Color.WHITE)
+		"race":
+			_rect(Rect2(-17, -60, 8, 28), Color.WHITE)
+			_rect(Rect2(9, -60, 8, 28), Color.WHITE)
+			_c(Vector2(0, -46), 9.0, Color.WHITE)
+			if not ink:
+				draw_string(ui_font, Vector2(-5, -40), "1", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, EYE)
+		"taxi":
+			_rrect(Rect2(-14, -16, 28, 12), 3.0, Color("#3b3548"))
+			if not ink:
+				for i in 4:
+					var cc := Color.WHITE if i % 2 == 0 else Color("#ffd23f")
+					draw_rect(Rect2(-12 + float(i) * 6.0, -14, 6, 8), cc)
+		"police":
+			_rrect(Rect2(-22, -16, 44, 12), 4.0, Color("#3b3548"))
+			var blink := sin(anim * 2.0) > 0.0
+			_c(Vector2(-11, -10), 6.5, Color("#ff3b3b") if blink else Color("#8a2a2a"))
+			_c(Vector2(11, -10), 6.5, Color("#3d8bff") if not blink else Color("#20407a"))
+			if not ink:
+				var glow := Color(1, 0.3, 0.3, 0.35) if blink else Color(0.3, 0.5, 1, 0.35)
+				draw_circle(Vector2(-11 if blink else 11, -10), 16.0, glow)
+	var fy := 12.0 if kind == "taxi" or kind == "police" else 8.0
+	_eyes(fy, 11.0, 7.5)
+	_smile(Vector2(0, fy + 7.0), 6.5, 2.6)
+	_blush(fy + 9.0, 19.0, 4.0)
+
+
+func _draw_bus(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	for wp in [Vector2(-40, -54), Vector2(40, -54), Vector2(-40, 56), Vector2(40, 56)]:
+		_tire(wp, 17.0, 30.0)
+	_rrect(Rect2(-38, -92, 76, 180), 26.0, body)
+	_rrect(Rect2(-30, -86, 60, 22), 9.0, GLASS)
+	_rrect(Rect2(-30, -58, 60, 136), 15.0, body.lightened(0.14))
+	for i in 5:
+		_rrect(Rect2(-36, -52 + float(i) * 25.0, 6, 18), 3.0, GLASS)
+		_rrect(Rect2(30, -52 + float(i) * 25.0, 6, 18), 3.0, GLASS)
+	_rrect(Rect2(-13, -42, 26, 20), 6.0, body.darkened(0.12))
+	_rect(Rect2(-30, 2, 60, 9), Color.WHITE)
+	_headlights(-88.0, 22.0, 6.0)
+	if not ink:
+		draw_line(Vector2(-22, -82), Vector2(-12, -70), Color(1, 1, 1, 0.75), 3.0)
+	_eyes(42.0, 13.0, 8.5)
+	_smile(Vector2(0, 50), 7.5, 2.8)
+	_blush(52.0, 22.0, 4.5)
+
+
+func _draw_tractor(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	_tire(Vector2(-42, 28), 26.0, 54.0)
+	_tire(Vector2(42, 28), 26.0, 54.0)
+	_tire(Vector2(-28, -52), 14.0, 24.0)
+	_tire(Vector2(28, -52), 14.0, 24.0)
+	_rrect(Rect2(-19, -72, 38, 56), 12.0, body)
+	_rrect(Rect2(-31, -24, 62, 74), 18.0, body)
+	_rrect(Rect2(-27, -18, 54, 44), 13.0, Color("#ffe066"))
+	_c(Vector2(12, -54), 5.5, Color("#3b3548"))
+	if not ink:
+		for i in 3:
+			draw_line(Vector2(-12, -68 + float(i) * 7.0), Vector2(12, -68 + float(i) * 7.0), Color(0, 0, 0, 0.18), 2.0)
+		var t := fmod(clock * 1.6, 1.0)
+		for k in 2:
+			var tt := fmod(t + float(k) * 0.5, 1.0)
+			draw_circle(Vector2(12 + tt * 8.0, -60 - tt * 40.0), 4.0 + tt * 7.0, Color(0.9, 0.9, 0.95, 0.55 * (1.0 - tt)))
+	_eyes(0.0, 11.0, 7.5)
+	_smile(Vector2(0, 8), 6.5, 2.6)
+	_blush(10.0, 19.0, 4.0)
+
+
+func _draw_fire(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	for wp in [Vector2(-38, -50), Vector2(38, -50), Vector2(-38, 48), Vector2(38, 48)]:
+		_tire(wp, 16.0, 28.0)
+	_rrect(Rect2(-34, -82, 68, 158), 24.0, body)
+	_rrect(Rect2(-27, -76, 54, 20), 8.0, GLASS)
+	_rrect(Rect2(-28, -54, 56, 40), 12.0, body.lightened(0.14))
+	var blink := sin(anim * 2.0) > 0.0
+	_c(Vector2(-13, -50), 5.5, Color("#ffef6b") if blink else Color("#c98416"))
+	_c(Vector2(13, -50), 5.5, Color("#ffef6b") if not blink else Color("#c98416"))
+	_rect(Rect2(-34, -12, 68, 8), Color("#ffe14a"))
+	_line(Vector2(-11, 0), Vector2(-11, 70), Color("#eeeaf6"), 5.0)
+	_line(Vector2(11, 0), Vector2(11, 70), Color("#eeeaf6"), 5.0)
+	for i in 6:
+		_line(Vector2(-11, 6 + float(i) * 12.0), Vector2(11, 6 + float(i) * 12.0), Color("#eeeaf6"), 3.0)
+	_headlights(-78.0, 20.0, 5.5)
+	if not ink:
+		draw_line(Vector2(-20, -72), Vector2(-10, -60), Color(1, 1, 1, 0.75), 3.0)
+		if blink:
+			draw_circle(Vector2(-13, -50), 14.0, Color(1, 0.9, 0.3, 0.35))
+	_eyes(-34.0, 11.0, 7.0)
+	_smile(Vector2(0, -27), 6.0, 2.5)
+	_blush(-25.0, 19.0, 4.0)
+
+
+func _draw_bike(col: Color, live: bool) -> void:
+	var frame := _paint(col, live)
+	_tire(Vector2(0, -60), 12.0, 34.0)
+	_tire(Vector2(0, 48), 12.0, 36.0)
+	_line(Vector2(0, -50), Vector2(0, 38), frame, 8.0)
+	_line(Vector2(-22, -48), Vector2(22, -48), Color("#4b4560"), 6.0)
+	_c(Vector2(-23, -48), 5.0, Color("#3b3548"))
+	_c(Vector2(23, -48), 5.0, Color("#3b3548"))
+	_cap(Vector2(-14, -2), Vector2(-21, -44), 5.5, SKIN)
+	_cap(Vector2(14, -2), Vector2(21, -44), 5.5, SKIN)
+	_c(Vector2(0, 10), 19.0, Color("#ffb4c8"))
+	_c(Vector2(0, -16), 18.0, SKIN)
+	_arc(Vector2(0, -16), 17.0, PI + 0.15, TAU - 0.15, frame, 9.0)
+	_c(Vector2(0, -35), 5.0, frame)
+	_eyes(-14.0, 7.0, 4.6)
+	_smile(Vector2(0, -8), 4.5, 2.2)
+	_blush(-7.0, 12.0, 3.0)
+
+
+func _draw_truck(col: Color, live: bool) -> void:
+	var cab := _paint(col, live)
+	for wp in [Vector2(-42, -40), Vector2(42, -40), Vector2(-42, 22), Vector2(42, 22), Vector2(-42, 54), Vector2(42, 54)]:
+		_tire(wp, 15.0, 26.0)
+	_rrect(Rect2(-40, -12, 80, 86), 10.0, Color("#f3f5fa"))
+	_rect(Rect2(-40, -12, 80, 10), Color("#ff6b6b"))
+	_poly(_star_pts(18.0, 0.5, Vector2(0, 34)), Color("#ffd23f"))
+	_rrect(Rect2(-34, -74, 68, 64), 18.0, cab)
+	_rrect(Rect2(-26, -68, 52, 18), 7.0, GLASS)
+	_rrect(Rect2(-28, -48, 56, 34), 11.0, cab.lightened(0.14))
+	_headlights(-70.0, 20.0, 5.5)
+	if not ink:
+		draw_line(Vector2(-18, -64), Vector2(-9, -54), Color(1, 1, 1, 0.75), 3.0)
+		for i in 3:
+			draw_line(Vector2(-30 + float(i) * 30.0, 4), Vector2(-30 + float(i) * 30.0, 70), Color(0, 0, 0, 0.07), 3.0)
+	_eyes(-35.0, 11.0, 7.0)
+	_smile(Vector2(0, -28), 6.0, 2.5)
+	_blush(-26.0, 19.0, 4.0)
+
+
+func _draw_kid(col: Color, live: bool) -> void:
+	var shirt := _paint(col, live)
+	_paw(-12, 38, 0.0, 9.0, Color("#3d8bff"))
+	_paw(12, 38, PI, 9.0, Color("#3d8bff"))
+	_cap(Vector2(-20, -6), Vector2(-30, 12), 6.5, SKIN)
+	_cap(Vector2(20, -6), Vector2(30, 12), 6.5, SKIN)
+	_cap(Vector2(0, -6), Vector2(0, 22), 17.0, shirt)
+	_c(Vector2(0, 4), 6.0, Color(1, 1, 1, 0.5))
+	_c(Vector2(0, -34), 19.0, SKIN)
+	_c(Vector2(0, -48), 14.0, Color("#7a4520"))
+	_c(Vector2(-13, -42), 8.0, Color("#7a4520"))
+	_c(Vector2(13, -42), 8.0, Color("#7a4520"))
+	_c(Vector2(-19, -32), 4.5, SKIN)
+	_c(Vector2(19, -32), 4.5, SKIN)
+	_eyes(-32.0, 7.0, 4.8)
+	_smile(Vector2(0, -26), 5.0, 2.4)
+	_blush(-25.0, 12.0, 3.5)
+
+
+func _draw_dog(col: Color, live: bool) -> void:
+	var fur := _paint(col, live)
+	var dk := fur.darkened(0.22)
+	var wag := sin(anim * 2.0) * 14.0
+	_cap(Vector2(0, 26), Vector2(24 + wag * 0.4, 8 - absf(wag) * 0.3), 5.5, fur)
+	_paw(-15, 34, 0.0, 8.0, dk)
+	_paw(15, 34, PI, 8.0, dk)
+	_cap(Vector2(0, 16), Vector2(0, -2), 20.0, fur)
+	_ell(Vector2(0, 14), 12.0, 13.0, fur.lightened(0.38))
+	_c(Vector2(-10, 30), 6.0, fur.lightened(0.38))
+	_c(Vector2(10, 30), 6.0, fur.lightened(0.38))
+	_c(Vector2(0, -30), 20.0, fur)
+	_ell(Vector2(-19, -28), 7.5, 14.0, dk)
+	_ell(Vector2(19, -28), 7.5, 14.0, dk)
+	_ell(Vector2(0, -21), 11.0, 8.5, fur.lightened(0.4))
+	_ell(Vector2(0, -25), 4.5, 3.5, EYE)
+	_eyes(-35.0, 8.0, 4.6)
+	_c(Vector2(0, -14), 3.5, Color("#ff7f9e"))
+	_blush(-22.0, 13.0, 3.5)
+
+
+func _draw_cat(col: Color, live: bool) -> void:
+	var fur := _paint(col, live)
+	var wag := sin(anim * 2.0) * 10.0
+	_cap(Vector2(10, 24), Vector2(30 + wag, -4), 5.5, fur.darkened(0.08))
+	_paw(-13, 32, 0.0, 7.0, fur.darkened(0.15))
+	_paw(13, 32, PI, 7.0, fur.darkened(0.15))
+	_cap(Vector2(0, 14), Vector2(0, -2), 17.0, fur)
+	_ell(Vector2(0, 14), 9.0, 11.0, Color("#fff1e0"))
+	_poly(PackedVector2Array([Vector2(-19, -36), Vector2(-5, -44), Vector2(-15, -60)]), fur)
+	_poly(PackedVector2Array([Vector2(19, -36), Vector2(5, -44), Vector2(15, -60)]), fur)
+	_c(Vector2(0, -30), 18.0, fur)
+	if not ink:
+		draw_colored_polygon(PackedVector2Array([Vector2(-15, -42), Vector2(-9, -45), Vector2(-14, -54)]), Color("#ffb6c8"))
+		draw_colored_polygon(PackedVector2Array([Vector2(15, -42), Vector2(9, -45), Vector2(14, -54)]), Color("#ffb6c8"))
+		for i in 3:
+			draw_line(Vector2(-27, -36 + float(i) * 4.0), Vector2(-17, -34 + float(i) * 2.0), Color(EYE, 0.6), 1.5)
+	_eyes(-32.0, 7.5, 4.8)
+	_ell(Vector2(0, -24), 3.0, 2.2, Color("#ff7f9e"))
+	_smile(Vector2(-3, -22), 3.0, 1.8)
+	_smile(Vector2(3, -22), 3.0, 1.8)
+	_blush(-24.0, 12.0, 3.5)
+
+
+func _draw_bunny(col: Color, live: bool) -> void:
+	var fur := _paint(col, live)
+	_paw(-12, 34, 0.0, 8.0, Color("#ffd3de"))
+	_paw(12, 34, PI, 8.0, Color("#ffd3de"))
+	_cap(Vector2(0, 14), Vector2(0, -2), 18.0, fur)
+	_ell(Vector2(0, 14), 10.0, 12.0, Color("#ffe7ee"))
+	var flop := sin(anim * 2.0) * 0.08
+	_cap(Vector2(-8, -42), Vector2(-14 - flop * 40.0, -78), 7.5, fur)
+	_cap(Vector2(8, -42), Vector2(14 + flop * 40.0, -78), 7.5, fur)
+	_cap(Vector2(-9, -46), Vector2(-14 - flop * 40.0, -74), 3.5, Color("#ffb6c8"))
+	_cap(Vector2(9, -46), Vector2(14 + flop * 40.0, -74), 3.5, Color("#ffb6c8"))
+	_c(Vector2(0, -28), 18.0, fur)
+	_eyes(-30.0, 7.0, 4.8)
+	_ell(Vector2(0, -22), 3.0, 2.2, Color("#ff7f9e"))
+	_rect(Rect2(-3, -19, 6, 5), Color.WHITE)
+	_blush(-22.0, 12.0, 3.5)
+
+
+func _draw_duck(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	var step := sin(anim * 2.0) * 7.0
+	_ell(Vector2(-12 + step, 36), 9.0, 5.0, Color("#ff9f1c"))
+	_ell(Vector2(12 - step, 36), 9.0, 5.0, Color("#ff9f1c"))
+	_c(Vector2(0, 10), 24.0, body)
+	_ell(Vector2(-22, 6), 8.0, 14.0, body.darkened(0.08))
+	_ell(Vector2(22, 6), 8.0, 14.0, body.darkened(0.08))
+	_c(Vector2(0, -26), 18.0, body)
+	_ell(Vector2(0, -18), 11.0, 5.5, Color("#ff9f1c"))
+	_eyes(-30.0, 7.5, 4.8)
+	_blush(-22.0, 14.0, 3.5)
+	if not ink:
+		draw_line(Vector2(-7, -18), Vector2(7, -18), Color(0.7, 0.35, 0.0, 0.5), 1.5)
+
+
+func _draw_dino(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	var dk := body.darkened(0.18)
+	_poly(PackedVector2Array([Vector2(10, 22), Vector2(14, 6), Vector2(40, 30)]), body)
+	_paw(-16, 36, 0.0, 9.0, dk)
+	_paw(16, 36, PI, 9.0, dk)
+	for i in 5:
+		var a := -PI * 0.5 + (float(i) - 2.0) * 0.42
+		var base := Vector2(0, -32) + Vector2(cos(a), sin(a)) * 18.0
+		var tip := Vector2(0, -32) + Vector2(cos(a), sin(a)) * 30.0
+		var side := Vector2(cos(a), sin(a)).orthogonal() * 6.0
+		_poly(PackedVector2Array([base + side, tip, base - side]), Color("#ffb03a"))
+	_cap(Vector2(0, 14), Vector2(0, -6), 22.0, body)
+	_ell(Vector2(0, 14), 13.0, 15.0, body.lightened(0.35))
+	_cap(Vector2(-18, -2), Vector2(-24, 8), 5.0, body)
+	_cap(Vector2(18, -2), Vector2(24, 8), 5.0, body)
+	_c(Vector2(0, -32), 20.0, body)
+	_eyes(-36.0, 8.0, 5.0)
+	_smile(Vector2(0, -26), 7.0, 2.4)
+	_blush(-24.0, 14.0, 3.5)
+	if not ink:
+		draw_circle(Vector2(-4, -22), 1.5, Color(EYE, 0.6))
+		draw_circle(Vector2(4, -22), 1.5, Color(EYE, 0.6))
+
+
+func _draw_bear(col: Color, live: bool) -> void:
+	var fur := _paint(col, live)
+	var dk := fur.darkened(0.2)
+	_paw(-17, 36, 0.0, 9.0, dk)
+	_paw(17, 36, PI, 9.0, dk)
+	_c(Vector2(0, 12), 26.0, fur)
+	_ell(Vector2(0, 14), 14.0, 15.0, Color("#f3d2b5"))
+	_c(Vector2(-16, -46), 9.0, fur)
+	_c(Vector2(16, -46), 9.0, fur)
+	_c(Vector2(-16, -46), 4.5, Color("#f3c9b0"))
+	_c(Vector2(16, -46), 4.5, Color("#f3c9b0"))
+	_c(Vector2(0, -28), 21.0, fur)
+	_ell(Vector2(0, -20), 10.0, 8.0, Color("#f3d2b5"))
+	_ell(Vector2(0, -24), 4.5, 3.5, EYE)
+	_eyes(-33.0, 8.5, 4.8)
+	_smile(Vector2(0, -19), 3.5, 2.0)
+	_blush(-20.0, 14.0, 3.5)
+
+
+func _draw_frog(col: Color, live: bool) -> void:
+	var body := _paint(col, live)
+	var kick := absf(sin(anim * 2.0)) * 9.0
+	_ell(Vector2(-26 - kick, 26), 12.0, 7.0, body.darkened(0.12))
+	_ell(Vector2(26 + kick, 26), 12.0, 7.0, body.darkened(0.12))
+	_ell(Vector2(0, 4), 30.0, 26.0, body)
+	_ell(Vector2(0, 12), 17.0, 13.0, body.lightened(0.35))
+	_c(Vector2(-16, -24), 12.0, body)
+	_c(Vector2(16, -24), 12.0, body)
+	_eyes(-26.0, 16.0, 8.0)
+	_arc(Vector2(0, -12), 13.0, 0.25, PI - 0.25, Color(EYE, 0.86), 2.6)
+	_blush(-6.0, 22.0, 4.5)
+
+
+func _draw_fox(col: Color, live: bool) -> void:
+	var fur := _paint(col, live)
+	var wag := sin(anim * 2.0) * 10.0
+	_ell(Vector2(26 + wag * 0.5, 14), 11.0, 20.0, fur)
+	_c(Vector2(28 + wag * 0.5, -2), 7.0, Color.WHITE)
+	_paw(-13, 34, 0.0, 7.0, Color("#4a3540"))
+	_paw(13, 34, PI, 7.0, Color("#4a3540"))
+	_cap(Vector2(0, 14), Vector2(0, -2), 17.0, fur)
+	_ell(Vector2(0, 14), 9.0, 12.0, Color.WHITE)
+	_poly(PackedVector2Array([Vector2(-20, -34), Vector2(-4, -44), Vector2(-17, -62)]), fur)
+	_poly(PackedVector2Array([Vector2(20, -34), Vector2(4, -44), Vector2(17, -62)]), fur)
+	_c(Vector2(0, -30), 19.0, fur)
+	_ell(Vector2(-9, -20), 10.0, 7.0, Color.WHITE)
+	_ell(Vector2(9, -20), 10.0, 7.0, Color.WHITE)
+	if not ink:
+		draw_colored_polygon(PackedVector2Array([Vector2(-16, -42), Vector2(-9, -45), Vector2(-15, -55)]), Color("#4a3540"))
+		draw_colored_polygon(PackedVector2Array([Vector2(16, -42), Vector2(9, -45), Vector2(15, -55)]), Color("#4a3540"))
+	_ell(Vector2(0, -22), 3.5, 2.6, EYE)
+	_eyes(-33.0, 8.0, 4.8)
+	_blush(-22.0, 15.0, 3.5)
+
+
+func _draw_panda(live: bool) -> void:
+	var fur := _paint(Color("#fbfbfb"), live)
+	var dark := _paint(Color("#3a3446"), live)
+	_paw(-16, 36, 0.0, 9.0, dark)
+	_paw(16, 36, PI, 9.0, dark)
+	_c(Vector2(0, 12), 25.0, fur)
+	_ell(Vector2(-20, 6), 8.0, 13.0, dark)
+	_ell(Vector2(20, 6), 8.0, 13.0, dark)
+	_c(Vector2(-16, -46), 8.5, dark)
+	_c(Vector2(16, -46), 8.5, dark)
+	_c(Vector2(0, -28), 21.0, fur)
+	_ell(Vector2(-8, -31), 7.0, 8.5, dark)
+	_ell(Vector2(8, -31), 7.0, 8.5, dark)
+	_eyes(-31.0, 8.0, 4.0)
+	_ell(Vector2(0, -21), 4.0, 3.0, dark)
+	_smile(Vector2(0, -17), 3.0, 1.8)
+	_blush(-20.0, 15.0, 3.5)
+
+
+func _draw_penguin(live: bool) -> void:
+	var dark := _paint(Color("#34304a"), live)
+	var step := sin(anim * 2.0) * 6.0
+	_ell(Vector2(-12, 38 + step * 0.3), 9.0, 5.0, Color("#ff9f1c"))
+	_ell(Vector2(12, 38 - step * 0.3), 9.0, 5.0, Color("#ff9f1c"))
+	_ell(Vector2(-24, 6), 7.0, 17.0, dark)
+	_ell(Vector2(24, 6), 7.0, 17.0, dark)
+	_ell(Vector2(0, 0), 25.0, 38.0, dark)
+	_ell(Vector2(0, 10), 17.0, 25.0, Color.WHITE)
+	_ell(Vector2(-7, -22), 9.0, 10.0, Color.WHITE)
+	_ell(Vector2(7, -22), 9.0, 10.0, Color.WHITE)
+	_eyes(-22.0, 7.0, 4.2)
+	_poly(PackedVector2Array([Vector2(-6, -14), Vector2(6, -14), Vector2(0, -6)]), Color("#ff9f1c"))
+	_blush(-12.0, 13.0, 3.5)
+
+
+# ---------------------------------------------------------------------------
+# Effects
+# ---------------------------------------------------------------------------
+
+func _draw_weather() -> void:
+	for w in weather:
+		var p: Vector2 = w.p
+		var r := float(w.r)
+		match str(w.kind):
+			"snow":
+				draw_circle(p, r + 2.5, Color(0.75, 0.86, 1, 0.35))
+				draw_circle(p, r, Color(1, 1, 1, 0.95))
+			"leaves":
+				var cols: Array[Color] = [Color("#e8822a"), Color("#d9541e"), Color("#f2a93b")]
+				_leaf_shape(p, r * 1.7, float(w.rot), cols[int(r) % cols.size()])
+			_:
+				_leaf_shape(p, r * 1.3, float(w.rot), Color("#ffc1d9"))
+
+
+func _leaf_shape(c: Vector2, r: float, rot: float, col: Color) -> void:
+	var ax := Vector2(cos(rot), sin(rot))
+	var ay := Vector2(-ax.y, ax.x)
+	var pts := PackedVector2Array()
+	for i in 12:
+		var a := TAU * float(i) / 12.0
+		pts.append(c + ax * cos(a) * r + ay * sin(a) * r * 0.5)
+	draw_colored_polygon(pts, col.darkened(0.25))
+	var inner := PackedVector2Array()
+	for p in pts:
+		inner.append(c + (p - c) * 0.72)
+	draw_colored_polygon(inner, col)
+
+
+func _draw_fx() -> void:
+	for p in pops:
+		var a := clampf(float(p.life) / float(p.maxl), 0.0, 1.0)
+		var col: Color = p.col
+		var spot: Vector2 = p.p
+		if p.has("conf"):
+			col.a = clampf(a * 3.0, 0.0, 1.0)
+			var ang := float(p.life) * 7.0 + spot.x * 0.05
+			var ax := Vector2(cos(ang), sin(ang)) * float(p.rad)
+			var ay := Vector2(-ax.y, ax.x) * 0.5
+			draw_colored_polygon(PackedVector2Array([spot + ax + ay, spot - ax + ay, spot - ax - ay, spot + ax - ay]), col)
+			continue
+		col.a = a
+		var glow := col
+		glow.a = a * 0.3
+		draw_circle(spot, float(p.rad) * 1.8, glow)
+		_sparkle(spot, float(p.rad) * 1.5, col)
+	if ui_font == null:
+		return
+	for f in floaters:
+		var a2 := clampf(float(f.life) / 0.75, 0.0, 1.0)
+		_txt(f.p as Vector2, str(f.get("txt", "+1")), 46, Color(1, 0.88, 0.25, a2), 10, true)
+
+
+func _draw_bubble(anchor: Vector2, text: String, fade: float) -> void:
+	if ui_font == null:
+		return
+	var size := 34
+	var w := ui_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + 44.0
+	var rect := Rect2(anchor.x - w * 0.5, anchor.y - 62.0, w, 56.0)
+	var ink_c := Color(INK, fade)
+	var white := Color(1, 1, 1, fade)
+	var tail := PackedVector2Array([anchor + Vector2(-13, -10), anchor + Vector2(13, -10), anchor + Vector2(0, 12)])
+	var tail_ink := PackedVector2Array([anchor + Vector2(-19, -10), anchor + Vector2(19, -10), anchor + Vector2(0, 18)])
+	draw_colored_polygon(_rrect_pts(rect.grow(4.0), 32.0), ink_c)
+	draw_colored_polygon(tail_ink, ink_c)
+	draw_colored_polygon(_rrect_pts(rect, 28.0), white)
+	draw_colored_polygon(tail, white)
+	_txt(Vector2(anchor.x, rect.position.y + 41.0), text, size, Color(INK, fade), 0, true)
+
+
+func _draw_cheer(view: Vector2) -> void:
+	if cheer_t <= 0.0 or ui_font == null:
+		return
+	var age := CHEER_TIME - cheer_t
+	var grow := minf(1.0, age / 0.25)
+	var fade := clampf(cheer_t / 0.4, 0.0, 1.0)
+	var c := Vector2(view.x * 0.5, view.y * 0.34)
+	for i in 14:
+		var a := age * 0.8 + float(i) * TAU / 14.0
+		var d0 := Vector2(cos(a), sin(a))
+		var d1 := Vector2(cos(a + 0.12), sin(a + 0.12))
+		draw_colored_polygon(PackedVector2Array([c, c + d0 * 420.0 * grow, c + d1 * 420.0 * grow]), Color(1, 1, 0.85, 0.13 * fade))
+	var size := int(92.0 * (0.55 + 0.45 * grow) + 5.0 * sin(age * 8.0))
+	var w := ui_font.get_string_size(cheer_text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var star_r := 34.0 * grow * fade
+	if star_r > 4.0:
+		var line := 4.0 * fade
+		_sticker(_d_star.bind(star_r, true), c + Vector2(-w * 0.5 - 56.0, -30.0), sin(age * 4.0) * 0.3, Vector2.ONE, line)
+		_sticker(_d_star.bind(star_r, true), c + Vector2(w * 0.5 + 56.0, -30.0), -sin(age * 4.0) * 0.3, Vector2.ONE, line)
+	_txt(c, cheer_text, size, Color(1, 0.88, 0.24, fade), 16, true)
+	_txt(c + Vector2(0, 58), cheer_sub, 38, Color(1, 1, 1, fade), 10, true)
+
+
+# ---------------------------------------------------------------------------
+# HUD and menu
+# ---------------------------------------------------------------------------
+
+func _draw_hud(view: Vector2) -> void:
+	var pulse := 0.75 + 0.25 * sin(clock * 3.6)
+	var ay := view.y * 0.62
+	var hy := _horizon()
+	var left_edge := _proj(_road_bounds().x - VERGE, _depth_at(ay)).x
+	var left_x := minf(view.x * 0.08, left_edge - 70.0)
+	var right_x := view.x - left_x
+	_draw_arrow(Vector2(left_x, ay), -1.0, pulse)
+	_draw_arrow(Vector2(right_x, ay), 1.0, pulse)
+	if hy > 0.0:
+		_draw_star_badge(Vector2(24, 20), str(score))
+
+
+## Inverse of _proj_y: the distance ahead whose ground is at screen height y.
+func _depth_at(y: float) -> float:
+	var h := vs.y * HORIZON
+	var s := maxf(0.05, (y - h) / (vs.y * CAR_Y - h))
+	return DEPTH * (1.0 / s - 1.0)
+
+
+func _draw_star_badge(at: Vector2, text: String) -> void:
+	if ui_font == null:
+		return
+	var size := int(56 + score_pop * 14.0)
+	var text_w := ui_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var badge := Rect2(at.x, at.y, maxf(150.0, text_w + 110.0), 80)
+	_panel(badge, 40.0, Color("#fffaf0"), 4.0)
+	_sticker(_d_star.bind(26.0, true), Vector2(badge.position.x + 46, badge.position.y + 42), sin(clock * 2.0) * 0.12, Vector2.ONE, 3.0)
+	_txt(Vector2(badge.position.x + 82, badge.position.y + 60), text, size, Color("#ffb21f"), 8, false)
+
+
+func _panel(r: Rect2, rad: float, fill: Color, line: float) -> void:
+	draw_colored_polygon(_rrect_pts(Rect2(r.position + Vector2(0, 6), r.size).grow(line), rad + line), Color(INK, 0.22))
+	draw_colored_polygon(_rrect_pts(r.grow(line), rad + line), INK)
+	draw_colored_polygon(_rrect_pts(r, rad), fill)
+	var top := Rect2(r.position + Vector2(rad * 0.5, 5), Vector2(r.size.x - rad, minf(10.0, r.size.y * 0.18)))
+	if top.size.x > 4.0:
+		draw_colored_polygon(_rrect_pts(top, top.size.y * 0.5), Color(1, 1, 1, 0.45))
+
+
+func _disc(c: Vector2, r: float, fill: Color, line: float) -> void:
+	draw_circle(c + Vector2(0, 6), r + line, Color(INK, 0.22))
+	draw_circle(c, r + line, INK)
+	draw_circle(c, r, fill)
+	draw_circle(c + Vector2(-r * 0.3, -r * 0.35), r * 0.22, Color(1, 1, 1, 0.45))
+
+
+func _draw_arrow(center: Vector2, dir: float, pulse: float) -> void:
+	draw_circle(center, 62.0 + 6.0 * pulse, Color(1, 0.35, 0.4, 0.14 * pulse))
+	_disc(center, 46.0, Color.WHITE, 5.0)
+	var n := Vector2(dir, 0)
+	var side := Vector2(0, 1)
+	var tip := center + n * 26.0
+	var back := center - n * 14.0
+	var tri := PackedVector2Array([tip, back + side * 24.0, back - side * 24.0])
+	var tri_ink := PackedVector2Array([tip + n * 6.0, back + side * 30.0 - n * 4.0, back - side * 30.0 - n * 4.0])
+	draw_colored_polygon(tri_ink, INK)
+	draw_colored_polygon(tri, Color("#ff4d5a"))
+
+
+func _draw_switch_hint(view: Vector2) -> void:
+	var c := Vector2(78.0, view.y - 84.0)
+	_disc(c, 42.0, Color("#fff8ec"), 4.0)
+	if not _hero_icon(_hero(), c, 1.0):
+		_sticker(_draw_hero.bind(_hero(), false), c + Vector2(0, 4), 0.0, Vector2(0.3, 0.3), 1.6)
+	_chip(c + Vector2(50, 32), "Esc", 18, Color("#3d7fe8"))
+
+
+func _chip(center: Vector2, label: String, size: int, fill: Color) -> void:
+	if ui_font == null:
+		return
+	var w := maxf(ui_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + 28.0, 50.0)
+	var h := float(size) + 18.0
+	_panel(Rect2(center.x - w * 0.5, center.y - h * 0.5, w, h), h * 0.5, fill, 3.0)
+	_txt(center + Vector2(0, float(size) * 0.36), label, size, Color.WHITE, 0, true)
+
+
+func _txt(pos: Vector2, text: String, size: int, col: Color, line: int, center: bool) -> void:
+	if ui_font == null:
+		return
+	var p := pos
+	if center:
+		p.x -= ui_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5
+	if line > 0:
+		var shade := Color(INK, 0.3 * col.a)
+		draw_string_outline(ui_font, p + Vector2(0, maxf(3.0, size * 0.06)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, line, shade)
+		draw_string_outline(ui_font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, line, Color(INK, col.a))
+	draw_string(ui_font, p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func _music_btn() -> Vector2:
+	return Vector2(_view().x - 64.0, 62.0)
+
+
+func _draw_music_btn() -> void:
+	var c := _music_btn()
+	_disc(c, 36.0, Color("#fff8ec") if music_on else Color("#e9e4ef"), 4.0)
+	var col := Color("#8e5cf0") if music_on else Color("#a39bb2")
+	draw_circle(c + Vector2(-11, 12), 7.5, col)
+	draw_circle(c + Vector2(11, 7), 7.5, col)
+	draw_line(c + Vector2(-5, 12), c + Vector2(-5, -15), col, 4.0)
+	draw_line(c + Vector2(17, 7), c + Vector2(17, -20), col, 4.0)
+	draw_colored_polygon(PackedVector2Array([
+		c + Vector2(-7, -13), c + Vector2(19, -22), c + Vector2(19, -15), c + Vector2(-7, -6),
+	]), col)
+	if not music_on:
+		draw_line(c + Vector2(-24, -24), c + Vector2(24, 24), Color("#ff4d5a"), 6.0)
+
+
+func _draw_menu(view: Vector2) -> void:
+	if heroes.is_empty():
+		return
+	var h := _hero()
+	var ride := not bool(h.run)
+	base_off = Vector2.ZERO
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_draw_world(false)
+	var pulse := 0.5 + 0.5 * sin(clock * 4.0)
+	var cx := view.x * 0.5
+	var hero_y := view.y * 0.53
+	var big := 1.45 if view.y < 700.0 else 1.6
+
+	draw_colored_polygon(_ell_pts(Vector2(cx, hero_y + 70.0), 170.0, 40.0), Color(1, 1, 1, 0.28))
+	draw_colored_polygon(_ell_pts(Vector2(cx, hero_y + 70.0), 130.0, 29.0), Color(1, 1, 1, 0.38))
+	var prev := posmod(pick - 1, heroes.size())
+	var nxt := posmod(pick + 1, heroes.size())
+	_menu_hero(Vector2(view.x * 0.22, hero_y + 34.0), 0.72, heroes[prev], 0.0)
+	_menu_hero(Vector2(view.x * 0.78, hero_y + 34.0), 0.72, heroes[nxt], 0.0)
+	_menu_hero(Vector2(cx, hero_y), big, h, _hop())
+	_draw_arrow(Vector2(view.x * 0.075, hero_y), -1.0, pulse)
+	_draw_arrow(Vector2(view.x * 0.925, hero_y), 1.0, pulse)
+	if say_t > 0.0:
+		_draw_bubble(Vector2(cx + 150.0, hero_y - 84.0), str(h.say), clampf(say_t / 0.3, 0.0, 1.0))
+
+	_txt(Vector2(cx, 66), "Ким граємо?", 46, Color.WHITE, 12, true)
+	_chip(Vector2(cx, 112), "Їхати" if ride else "Бігати", 24, Color("#2f6fed") if ride else Color("#1f9d4a"))
+	_txt(Vector2(cx, 196), str(h.name), 64, Color("#ffe14a"), 14, true)
+
+	var play := Rect2(cx - 120.0, view.y - 220.0, 240.0, 84.0)
+	var grow := 3.0 * pulse
+	_panel(play.grow(grow), 42.0 + grow, Color("#36c25a"), 5.0)
+	var tc := Vector2(play.position.x + 56.0, play.get_center().y)
+	draw_colored_polygon(PackedVector2Array([
+		tc + Vector2(-14, -24), tc + Vector2(26, 0), tc + Vector2(-14, 24),
+	]), Color.WHITE)
+	_txt(Vector2(play.position.x + 152.0, play.position.y + 56.0), "Грати!", 34, Color.WHITE, 0, true)
+
+	_draw_roster(view)
+	if total_stars > 0:
+		_draw_star_badge(Vector2(24, 20), str(total_stars))
+	_draw_music_btn()
+
+
+func _menu_hero(at: Vector2, sc: float, h: Dictionary, lift: float) -> void:
+	if _has_sprites(h):
+		var s := sc * (0.72 if bool(h.run) else 0.86)
+		_hero_shadow(h, at, s, lift)
+		var fr := _front_frame() if sc > 1.0 else 0
+		_hero_sprite(h, "front", fr, at + Vector2(0, lift), s, 0.0, _hero_light())
+		return
+	var bob := absf(sin(anim * 2.0)) * -10.0 if bool(h.run) else 0.0
+	_hero_shadow(h, at, sc, lift + bob)
+	_sticker(_draw_hero.bind(h, false), at + Vector2(0, bob + lift), 0.0, Vector2(sc, sc), 4.0 if sc > 1.0 else 3.0)
+
+
+func _draw_roster(view: Vector2) -> void:
+	var strip_y := view.y - 58.0
+	_panel(Rect2(-30, view.y - 116.0, view.x + 60, 160), 36.0, Color("#fff6e6"), 4.0)
+	var boundary := (_icon_x(RIDE_COUNT - 1, view.x) + _icon_x(RIDE_COUNT, view.x)) * 0.5
+	if boundary > -10.0 and boundary < view.x + 10.0:
+		draw_line(Vector2(boundary, strip_y - 38), Vector2(boundary, strip_y + 38), Color(INK, 0.35), 4)
+	for i in heroes.size():
+		var x := _icon_x(i, view.x)
+		if x < -70.0 or x > view.x + 70.0:
+			continue
+		var current := i == pick
+		var plate := Color("#d7f1ff") if not bool(heroes[i].run) else Color("#e3f7d6")
+		if current:
+			var halo := 0.35 + 0.2 * sin(anim * 3.0)
+			draw_circle(Vector2(x, strip_y), 50, Color(1, 0.86, 0.3, halo))
+			_disc(Vector2(x, strip_y), 36, Color("#ffe14a"), 4.0)
+		else:
+			_disc(Vector2(x, strip_y), 30, plate, 3.0)
+		var sc := 0.27 if current else 0.23
+		if _hero_icon(heroes[i], Vector2(x, strip_y), sc / 0.27):
+			continue
+		_sticker(_draw_hero.bind(heroes[i], false), Vector2(x, strip_y + 5.0), 0.0, Vector2(sc, sc), 1.6)
+
+
+func _icon_x(i: int, view_w: float) -> float:
+	var step := 76.0
+	var extra := 40.0 if i >= RIDE_COUNT else 0.0
+	var cur_extra := 40.0 if pick >= RIDE_COUNT else 0.0
+	return view_w * 0.5 + (float(i) - float(pick)) * step + extra - cur_extra
+
+
+# ---------------------------------------------------------------------------
+# Sound
+# ---------------------------------------------------------------------------
+
+func _make_sounds() -> void:
+	collect_sfx = AudioStreamPlayer.new()
+	collect_sfx.stream = _wav([523.25, 659.25, 783.99], 0.32, 0.22)
+	collect_sfx.volume_db = -2.0
+	add_child(collect_sfx)
+	bump_sfx = AudioStreamPlayer.new()
+	bump_sfx.stream = _wav([196.0, 146.83], 0.2, 0.16)
+	bump_sfx.volume_db = -4.0
+	add_child(bump_sfx)
+	voice_sfx = AudioStreamPlayer.new()
+	voice_sfx.volume_db = -1.0
+	add_child(voice_sfx)
+	cheer_sfx = AudioStreamPlayer.new()
+	cheer_sfx.stream = _wav([523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5], 0.9, 0.24, 0.3)
+	cheer_sfx.volume_db = -2.0
+	add_child(cheer_sfx)
+	rainbow_sfx = AudioStreamPlayer.new()
+	rainbow_sfx.stream = _wav([784.0, 988.0, 1175.0, 1568.0, 1319.0, 1568.0], 0.5, 0.2, 0.2)
+	rainbow_sfx.volume_db = -3.0
+	add_child(rainbow_sfx)
+	music = AudioStreamPlayer.new()
+	music.stream = _make_music()
+	music.volume_db = -13.0
+	add_child(music)
+	if music_on:
+		music.play()
+
+
+## A cheerful 8-bar loop: soft melody over a triangle bass.
+func _make_music() -> AudioStreamWAV:
+	var rate := 22050
+	var mel: Array[int] = [
+		72, 76, 79, 76, 77, 81, 79, -1,
+		76, 79, 84, 79, 81, 79, 76, -1,
+		74, 77, 81, 77, 79, 77, 76, 74,
+		72, 76, 74, 71, 72, -1, 72, -1,
+	]
+	var bass: Array[int] = [48, 53, 48, 53, 50, 55, 55, 48]
+	var mel_f: Array[float] = []
+	for m in mel:
+		mel_f.append(0.0 if m < 0 else 440.0 * pow(2.0, float(m - 69) / 12.0))
+	var bass_f: Array[float] = []
+	for b in bass:
+		bass_f.append(440.0 * pow(2.0, float(b - 69) / 12.0))
+	var step := 0.22
+	var frames := int(float(rate) * step * float(mel.size()))
+	var pcm := PackedByteArray()
+	pcm.resize(frames * 2)
+	for i in frames:
+		var t := float(i) / float(rate)
+		var n := mini(mel.size() - 1, int(t / step))
+		var lt := t - float(n) * step
+		var s := 0.0
+		var f := mel_f[n]
+		if f > 0.0:
+			var env := minf(1.0, lt / 0.01) * exp(-lt * 7.0)
+			s += (sin(TAU * f * t) + 0.25 * sin(TAU * 2.0 * f * t)) * env * 0.16
+		var bi := mini(bass.size() - 1, int(t / (step * 4.0)))
+		var bt := t - float(bi) * step * 4.0
+		var benv := minf(1.0, bt / 0.02) * exp(-bt * 2.5)
+		s += asin(sin(TAU * bass_f[bi] * t)) * 0.6366 * benv * 0.14
+		pcm.encode_s16(i * 2, int(clampf(s, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = rate
+	stream.stereo = false
+	stream.data = pcm
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = frames
+	return stream
+
+
+func _wav(freqs: Array, duration: float, volume: float, harm: float = 0.0) -> AudioStreamWAV:
+	var rate := 22050
+	var frames := int(float(rate) * duration)
+	var pcm := PackedByteArray()
+	pcm.resize(frames * 2)
+	var note_len := duration / float(freqs.size())
+	for i in frames:
+		var t := float(i) / float(rate)
+		var note := mini(freqs.size() - 1, int(t / note_len))
+		var local_t := t - float(note) * note_len
+		var env := sin(PI * clampf(local_t / note_len, 0.0, 1.0))
+		var f := float(freqs[note])
+		var wave := (sin(TAU * f * t) + harm * sin(TAU * 2.0 * f * t)) / (1.0 + harm)
+		var sample := wave * env * volume
+		pcm.encode_s16(i * 2, int(clampf(sample, -1.0, 1.0) * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = rate
+	stream.stereo = false
+	stream.data = pcm
+	return stream
+
+
+# ---------------------------------------------------------------------------
+# Geometry helpers
+# ---------------------------------------------------------------------------
+
+func _view() -> Vector2:
+	var s := get_viewport_rect().size
+	if s.x < 10.0:
+		return Vector2(1280, 720)
+	return s
+
+
+func _car_y() -> float:
+	return _view().y * CAR_Y
+
+
+func _lane_x(index: int) -> float:
+	return _view().x * 0.5 + (float(index) - float(LANES - 1) * 0.5) * LANE_W
+
+
+func _road_bounds() -> Vector2:
+	var mid := _view().x * 0.5
+	var half := LANE_W * float(LANES) * 0.5 + 24.0
+	return Vector2(mid - half, mid + half)
+
+
+# ---------------------------------------------------------------------------
+# World: biomes that change with distance, roadside rhythm, events, day / night.
+# Debug: set biome_force (0..6) then call _make_decor(); set day_force (seconds into
+# the DAY_LEN cycle: ~30 day, 120 sunset, 150 night, 184 dawn) to freeze the time of day.
+# For sprites drawn outside the world layer (the hero): night_tint() and light_level().
+# ---------------------------------------------------------------------------
+
+const BIOME_LEN := 8800.0
+const BIOME_COUNT := 7
+const B_MEADOW := 0
+const B_FOREST := 1
+const B_MOUNT := 2
+const B_LAKE := 3
+const B_VILLAGE := 4
+const B_FARM := 5
+const B_TOWN := 6
+const RHYTHM := 300.0
+const RIVER_W := 190.0
+const SAND := 130.0
+const WALK := 160.0
+const FIELD0 := 150.0
+const FIELD_W := 110.0
+const FIELD_N := 14
+const TUFT_T := 3000.0
+const FLY_T := 2400.0
+const DAY_LEN := 200.0
+const FENCES := ["picket", "rail", "guard", "bridge", "hedge"]
+## Far hills / near hills per biome: base, wave 1, wave 2 (px above the horizon).
+const HILLS := [
+	[54.0, 24.0, 12.0, 24.0, 15.0, 7.0],
+	[62.0, 16.0, 8.0, 30.0, 10.0, 6.0],
+	[50.0, 18.0, 10.0, 28.0, 14.0, 8.0],
+	[40.0, 16.0, 8.0, 16.0, 10.0, 5.0],
+	[52.0, 22.0, 12.0, 24.0, 14.0, 7.0],
+	[44.0, 14.0, 8.0, 20.0, 10.0, 5.0],
+	[46.0, 16.0, 8.0, 20.0, 10.0, 6.0],
+]
+## Mountain peaks on the backdrop: x (fraction of the width), height in px.
+const PEAKS := [
+	Vector2(0.02, 118.0), Vector2(0.13, 150.0), Vector2(0.26, 104.0), Vector2(0.39, 138.0),
+	Vector2(0.52, 112.0), Vector2(0.64, 96.0), Vector2(0.76, 84.0), Vector2(0.88, 104.0), Vector2(1.0, 92.0),
+]
+## Roadside things per biome: [kind, weight, min offset, max offset, side (0 = both, -1 left, 1 right)].
+const KINDS := [
+	[["tree", 14, 90, 1700, 0], ["grove", 6, 220, 1700, 0], ["birch", 6, 120, 1600, 0], ["bush", 14, 70, 700, 0],
+		["flowers", 16, 66, 400, 0], ["flowerbed", 8, 90, 1000, 0], ["mushroom", 4, 66, 260, 0], ["rock", 5, 70, 700, 0],
+		["butterfly", 6, 66, 400, 0], ["pine", 4, 300, 1900, 0], ["bunny", 3, 80, 400, 0], ["house", 2, 500, 1800, 0]],
+	[["grove", 30, 130, 1500, 0], ["pine", 14, 80, 1800, 0], ["tree", 10, 80, 1600, 0], ["birch", 7, 90, 1400, 0],
+		["bush", 10, 70, 600, 0], ["mushroom", 7, 66, 240, 0], ["stump", 5, 80, 400, 0], ["hedgehog", 1.5, 70, 260, 0],
+		["rock", 3, 70, 600, 0]],
+	[["grove", 16, 140, 1800, 0], ["pine", 18, 90, 2200, 0], ["boulder", 14, 90, 1400, 0], ["rock", 10, 66, 500, 0],
+		["waterfall", 3, 600, 1700, 0], ["cabin", 3, 400, 1500, 0], ["flowers", 5, 66, 260, 0], ["tree", 3, 200, 1500, 0]],
+	[["umbrella", 7, 80, 300, -1], ["reeds", 5, 60, 160, -1], ["tree", 10, 300, 1800, -1], ["bush", 6, 140, 900, -1],
+		["house", 3, 500, 1500, -1], ["boat", 9, 320, 2600, 1], ["duck", 7, 230, 900, 1], ["buoy", 4, 260, 800, 1],
+		["reeds", 6, 150, 190, 1], ["rock", 3, 300, 1200, 1]],
+	[["house", 20, 200, 1700, 0], ["tree", 14, 150, 1800, 0], ["bush", 8, 120, 800, 0], ["flowers", 6, 120, 300, 0],
+		["well", 3, 160, 600, 0], ["windmill", 3, 500, 1900, 0], ["haystack", 4, 200, 1200, 0], ["hen", 5, 110, 400, 0],
+		["sunflowers", 4, 110, 400, 0], ["birch", 4, 200, 1600, 0]],
+	[["sunflowers", 14, 92, 140, 0], ["haybale", 12, 200, 2000, 0], ["scarecrow", 4, 200, 900, 0], ["barn", 4, 600, 2000, 0],
+		["silo", 2, 700, 2000, 0], ["cow", 7, 200, 1300, 0], ["sheep", 7, 200, 1300, 0], ["wheat", 10, 160, 600, 0],
+		["tree", 5, 1200, 2200, 0]],
+	[["building", 16, 520, 1700, 0], ["tree_pot", 8, 130, 190, 0], ["bench", 5, 130, 190, 0], ["hydrant", 3, 110, 150, 0],
+		["flowers", 4, 120, 190, 0], ["", 6, 0, 0, 0]],
+]
+## A meadow stretch that turns into a big colourful flower field.
+const FIELD_KINDS := [
+	["flowers", 20, 66, 300, 0], ["butterfly", 10, 66, 500, 0], ["flowerbed", 6, 66, 400, 0],
+	["tree", 4, 1300, 2000, 0], ["", 14, 0, 0, 0],
+]
+
+var biome_force := -1
+var day_t := 24.0
+var day_force := -1.0
+var day_now := 24.0
+var night := 0.0
+var warm := 0.0
+var grading := false
+var grade_mul := Color(1, 1, 1)
+var grade_add := Color(0, 0, 0)
+var grade_desat := 0.0
+var sky_top_now := Color("#46acff")
+var sky_mid_now := Color("#9fd6ff")
+var sky_bot_now := Color("#d4f0ff")
+var bd_a := 0
+var bd_b := 0
+var bd_t := 1.0
+var hill_p := PackedFloat32Array([54, 24, 12, 24, 15, 7])
+var lake_w := 0.0
+var sky_dots: Array[Vector4] = []
+var tufts: Array[Vector4] = []
+var flies: Array[Vector4] = []
+var draw_list: Array[Dictionary] = []
+var road_cols: Array[Color] = []
+var fn_sh := 30.0
+
+
+## 1.0 in full daylight, ~0.6 at night (0.92 at sunset).
+func light_level() -> float:
+	return 1.0 - 0.4 * night - 0.08 * warm * (1.0 - night)
+
+
+## Gentle modulate colour for things drawn outside the world layer (hero sprites): warm at sunset,
+## moonlit blue at night, but much lighter than the world grade so the hero always stays clear.
+func night_tint() -> Color:
+	return Color(1, 1, 1).lerp(Color(1.0, 0.9, 0.82), warm * (1.0 - night)).lerp(Color(0.76, 0.81, 1.0), night)
+
+
+## Name of the biome the hero is driving through (Ukrainian), handy for debugging.
+func biome_name() -> String:
+	var names: Array[String] = ["Луг", "Ліс", "Гори", "Озеро", "Село", "Ферма", "Місто"]
+	return names[_biome_at(_world())]
+
+
+func _hash(i: int) -> float:
+	return fposmod(sin(float(i) * 12.9898 + 78.233) * 43758.5453, 1.0)
+
+
+func _hump(t: float, c: float, wd: float) -> float:
+	return 1.0 - smoothstep(0.0, wd, absf(t - c))
+
+
+func _seg_biome(k: int) -> int:
+	if biome_force >= 0:
+		return biome_force
+	return posmod(k, BIOME_COUNT)
+
+
+func _biome_at(w: float) -> int:
+	return _seg_biome(floori(w / BIOME_LEN))
+
+
+func _river_c(k: int) -> float:
+	var b := _seg_biome(k)
+	if b == B_MEADOW or b == B_FOREST or b == B_VILLAGE or b == B_FARM:
+		return (float(k) + 0.62) * BIOME_LEN
+	return -1.0e9
+
+
+## Distance from w to the river crossing of its biome stretch (huge if there is none).
+func _river_gap(w: float) -> float:
+	var rc := _river_c(floori(w / BIOME_LEN))
+	if rc < -1.0e8:
+		return 1.0e9
+	return absf(w - rc)
+
+
+func _in_field(w: float) -> bool:
+	var k := floori(w / BIOME_LEN)
+	if _seg_biome(k) != B_MEADOW:
+		return false
+	var f := w / BIOME_LEN - float(k)
+	return f > 0.14 and f < 0.4
+
+
+## Backdrop weight of a biome (the backdrop cross-fades as a new biome reaches the horizon).
+func _bw(i: int) -> float:
+	var v := 0.0
+	if bd_a == i:
+		v += 1.0 - bd_t
+	if bd_b == i:
+		v += bd_t
+	return v
+
+
+func _make_world_bits() -> void:
+	sky_dots.clear()
+	for i in 90:
+		sky_dots.append(Vector4(randf(), pow(randf(), 1.4), randf_range(0.8, 2.4), randf() * TAU))
+	tufts.clear()
+	for i in 130:
+		var lat := VERGE + 6.0 + pow(randf(), 1.7) * 1500.0
+		tufts.append(Vector4((float(i) + randf()) / 130.0 * TUFT_T, lat, -1.0 if i % 2 == 0 else 1.0, float(randi() % 8)))
+	flies.clear()
+	for i in 30:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		flies.append(Vector4(randf() * FLY_T, (40.0 + randf() * 700.0) * side, randf_range(30.0, 150.0), randf() * TAU))
+
+
+func _update_world(delta: float) -> void:
+	if sky_dots.is_empty():
+		_make_world_bits()
+	day_t = fmod(day_t + delta, DAY_LEN)
+	day_now = day_t if day_force < 0.0 else fposmod(day_force, DAY_LEN)
+	var t := day_now
+	night = smoothstep(114.0, 134.0, t) * (1.0 - smoothstep(172.0, 190.0, t))
+	warm = maxf(_hump(t, 119.0, 14.0), _hump(t, 183.0, 12.0))
+	grade_mul = Color(1, 1, 1).lerp(Color(1.04, 0.87, 0.78), warm).lerp(Color(0.54, 0.6, 0.9), night)
+	grade_add = Color(0, 0, 0).lerp(Color(0.05, 0.02, 0.03), warm).lerp(Color(0.06, 0.07, 0.18), night)
+	grade_desat = 0.14 * night
+	var top := _tc("sky_top")
+	var bot := _tc("sky_bot")
+	var mid := top.lerp(bot, 0.55)
+	var wk := warm * (1.0 - night * 0.5)
+	sky_top_now = top.lerp(Color("#6b7bd6"), wk).lerp(Color("#1f2a66"), night)
+	sky_mid_now = mid.lerp(Color("#f49bb6"), wk).lerp(Color("#36458f"), night)
+	sky_bot_now = bot.lerp(Color("#ffc27c"), wk).lerp(Color("#5a6ab3"), night)
+	var ref := _world() + VIEW_DIST * 0.55
+	var k := floori(ref / BIOME_LEN)
+	bd_a = _seg_biome(k - 1)
+	bd_b = _seg_biome(k)
+	bd_t = smoothstep(0.0, 1400.0, ref - float(k) * BIOME_LEN)
+	var pa: Array = HILLS[bd_a]
+	var pb: Array = HILLS[bd_b]
+	for i in 6:
+		hill_p[i] = lerpf(float(pa[i]), float(pb[i]), bd_t)
+	lake_w = _bw(B_LAKE)
+
+
+## World colour grading (warm at sunset, moonlit blue at night). Only active while the world draws.
+func _g(c: Color) -> Color:
+	if not grading:
+		return c
+	var l := (c.r * 0.3 + c.g * 0.59 + c.b * 0.11) * grade_desat
+	var k := 1.0 - grade_desat
+	return Color((c.r * k + l) * grade_mul.r + grade_add.r, (c.g * k + l) * grade_mul.g + grade_add.g,
+		(c.b * k + l) * grade_mul.b + grade_add.b, c.a)
+
+
+## How much a window with this wseed glows (they switch on one by one at dusk). wseed < 0: always first.
+func _lit(wseed: int) -> float:
+	if wseed < 0:
+		return clampf(night / 0.25, 0.0, 1.0)
+	if posmod(wseed, 7) == 0:
+		return 0.0
+	var th := 0.12 + 0.45 * _hash(wseed)
+	return clampf((night - th) / 0.2, 0.0, 1.0)
+
+
+## A window inside a sticker: glass by day, warm light at night.
+func _win(r: Rect2, rad: float, wseed: int) -> void:
+	if ink:
+		_rbox(r.grow(ink_w), rad + ink_w, INK)
+		return
+	var on := _lit(wseed)
+	if on > 0.01:
+		_oval(r.get_center(), r.size.x, r.size.y, Color(1, 0.8, 0.35, 0.4 * on))
+	_rbox(r, rad, _g(GLASS).lerp(Color("#ffd668"), on))
+	if on < 0.6:
+		var x := r.position.x + r.size.x * 0.3
+		draw_line(Vector2(x, r.position.y + 2.0), Vector2(x, r.end.y - 2.0), Color(1, 1, 1, 0.6 * (1.0 - on)), maxf(1.5, r.size.x * 0.12))
+
+
+## Filled polygon: a cheap primitive for triangles / convex quads, a real polygon otherwise.
+func _fill(pts: PackedVector2Array, col: Color) -> void:
+	var n := pts.size()
+	if n == 3 or (n == 4 and _convex4(pts)):
+		draw_primitive(pts, PackedColorArray([col]), PackedVector2Array())
+	elif n == 4:
+		var cc := PackedColorArray([col])
+		draw_primitive(PackedVector2Array([pts[0], pts[1], pts[2]]), cc, PackedVector2Array())
+		draw_primitive(PackedVector2Array([pts[0], pts[2], pts[3]]), cc, PackedVector2Array())
+	else:
+		draw_colored_polygon(pts, col)
+
+
+func _snowtop(c: Vector2, r: float) -> void:
+	_oval(c + Vector2(0, -r * 0.45), r * 0.82, r * 0.48, _g(Color("#fbfdff")))
+
+
+func _grass() -> Color:
+	return _tc("verge").lerp(Color("#3d9a4c"), 0.4)
+
+
+func _flower_pts(c: Vector2, ro: float, ri: float, n: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in n * 2:
+		var a := float(i) * PI / float(n)
+		pts.append(c + Vector2(cos(a), sin(a)) * (ro if i % 2 == 0 else ri))
+	return pts
+
+
+# --- Sky -------------------------------------------------------------------
+
+func _sky_path(k: float, h: float) -> Vector2:
+	var kk := clampf(k, 0.0, 1.0)
+	var low := h + 56.0
+	return Vector2(vs.x * lerpf(0.6, 0.95, kk), low - (low - 84.0) * pow(sin(PI * kk), 0.45))
+
+
+func _draw_sky_stars(h: float) -> void:
+	if night < 0.02:
+		return
+	for i in sky_dots.size():
+		var sd := sky_dots[i]
+		var p := Vector2(sd.x * vs.x, 8.0 + sd.y * (h - 30.0))
+		var tw := 0.55 + 0.45 * sin(clock * (1.2 + sd.z) + sd.w)
+		var a := night * tw
+		if i % 9 == 0:
+			_sparkle(p, 4.0 + sd.z * 2.2, Color(1, 1, 0.85, a))
+		else:
+			_dot(p, sd.z, Color(1, 1, 0.92, a))
+	var cyc := fmod(clock, 7.0)
+	if cyc < 0.9 and night > 0.5:
+		var n := floori(clock / 7.0)
+		var start := Vector2(vs.x * (0.08 + 0.45 * _hash(n)), 20.0 + 60.0 * _hash(n + 9))
+		var dir := Vector2(1.0, 0.35).normalized()
+		var head := start + dir * cyc * 420.0
+		var a2 := night * (1.0 - cyc / 0.9)
+		draw_line(head - dir * 80.0, head, Color(1, 1, 0.9, 0.5 * a2), 3.0)
+		_sparkle(head, 8.0, Color(1, 1, 0.9, a2))
+
+
+func _draw_sun_moon(h: float) -> void:
+	var ks := fposmod(day_now - 184.0, DAY_LEN) / 142.0
+	if ks <= 1.0:
+		var sun := _sky_path(ks, h)
+		var gl := Color(1, 0.95, 0.6).lerp(Color(1, 0.62, 0.38), warm)
+		_dot(sun, 92, Color(gl, 0.18))
+		_dot(sun, 66, Color(gl, 0.22))
+		_sticker(_d_sun, sun, 0.0, Vector2.ONE, 3.5)
+	var km := (day_now - 124.0) / 70.0
+	if km >= 0.0 and km <= 1.0:
+		var moon := _sky_path(km, h)
+		_dot(moon, 90, Color(0.85, 0.9, 1, 0.1))
+		_dot(moon, 62, Color(0.92, 0.94, 1, 0.16))
+		_sticker(_d_moon, moon, sin(clock * 0.9) * 0.08, Vector2.ONE, 3.5)
+
+
+func _d_moon() -> void:
+	_c(Vector2.ZERO, 36.0, Color("#ffe9a6"))
+	_c(Vector2(2, 3), 31.0, Color("#fff4cc"))
+	_poly(PackedVector2Array([
+		Vector2(-35, -10), Vector2(-25, -32), Vector2(-4, -45), Vector2(20, -47), Vector2(40, -39),
+		Vector2(55, -20), Vector2(60, 0), Vector2(50, -8), Vector2(36, -23), Vector2(30, -14),
+	]), Color("#7b83f2"))
+	_cap(Vector2(-34, -11), Vector2(31, -16), 6.0, Color("#fffaf0"))
+	_c(Vector2(60, 4), 8.0, Color("#fffaf0"))
+	if ink:
+		return
+	_dot(Vector2(-6, -28), 3.0, Color(1, 1, 1, 0.8))
+	_dot(Vector2(18, -36), 2.6, Color(1, 1, 1, 0.8))
+	_dot(Vector2(40, -26), 2.2, Color(1, 1, 1, 0.8))
+	_dot(Vector2(18, 16), 5.0, Color("#f3dd96"))
+	_dot(Vector2(-20, 14), 3.5, Color("#f3dd96"))
+	_dot(Vector2(24, 2), 2.5, Color("#f3dd96"))
+	draw_arc(Vector2(-12, 0), 6.0, 0.35, PI - 0.35, 10, EYE, 3.2)
+	draw_arc(Vector2(12, 0), 6.0, 0.35, PI - 0.35, 10, EYE, 3.2)
+	draw_arc(Vector2(0, 10), 7.0, 0.45, PI - 0.45, 10, EYE, 3.0)
+	_dot(Vector2(-22, 10), 5.0, Color(1, 0.5, 0.6, 0.4))
+	_dot(Vector2(22, 10), 5.0, Color(1, 0.5, 0.6, 0.4))
+	# Sleepy "z z" floating up.
+	for i in 2:
+		var t := fmod(clock * 0.35 + float(i) * 0.5, 1.0)
+		var zc := Vector2(-44.0 - t * 18.0, -30.0 - t * 34.0)
+		var zs := 5.0 + float(i) * 2.0
+		var za := Color(1, 1, 1, 0.9 * sin(t * PI))
+		draw_polyline(PackedVector2Array([zc + Vector2(-zs, -zs), zc + Vector2(zs, -zs), zc + Vector2(-zs, zs), zc + Vector2(zs, zs)]), za, 2.5)
+
+
+# --- Backdrop --------------------------------------------------------------
+
+func _hfar(x: float) -> float:
+	var flat := 1.0 - lake_w * 0.88 * smoothstep(vs.x * 0.5, vs.x * 0.68, x)
+	return _horizon() - (hill_p[0] + hill_p[1] * sin(x * 0.0062 + 1.3) + hill_p[2] * sin(x * 0.017 + 0.4)) * flat
+
+
+func _hnear(x: float) -> float:
+	var flat := 1.0 - lake_w * 0.95 * smoothstep(vs.x * 0.5, vs.x * 0.62, x)
+	return _horizon() - (hill_p[3] + hill_p[4] * sin(x * 0.0105 + 2.0) + hill_p[5] * sin(x * 0.029 + 1.0)) * flat
+
+
+func _peak_h(x: float) -> float:
+	var best := 0.0
+	for pk: Vector2 in PEAKS:
+		best = maxf(best, pk.y - absf(x - pk.x * vs.x) * 1.25)
+	return best
+
+
+func _draw_peaks(h: float, a: float) -> void:
+	var rock := _g(_tc("hill_far").lerp(Color("#7b88b6"), 0.62))
+	var lit := _g(_tc("hill_far").lerp(Color("#a6b1d8"), 0.55))
+	var snow := _g(Color("#f6f9ff"))
+	rock.a = a
+	lit.a = a
+	snow.a = a
+	var pts := PackedVector2Array()
+	var x := -40.0
+	while x <= vs.x + 40.0:
+		pts.append(Vector2(x, h - _peak_h(x)))
+		x += 12.0
+	pts.append(Vector2(vs.x + 40.0, h + 6.0))
+	pts.append(Vector2(-40.0, h + 6.0))
+	_fill(pts, rock)
+	var winter := _season() == "snow"
+	for pk: Vector2 in PEAKS:
+		var px := pk.x * vs.x
+		var ph := pk.y
+		if _peak_h(px) > ph + 0.5:
+			continue
+		var top := Vector2(px, h - ph)
+		_fill(PackedVector2Array([top, Vector2(px - ph * 0.8, h), Vector2(px - ph * 0.12, h)]), lit)
+		var c := ph * (0.45 if winter else 0.28)
+		_fill(PackedVector2Array([
+			top, top + Vector2(c * 0.8, c), top + Vector2(c * 0.38, c * 0.78), top + Vector2(0, c * 1.02),
+			top + Vector2(-c * 0.4, c * 0.76), top + Vector2(-c * 0.8, c),
+		]), snow)
+
+
+func _treeline(far: bool, a: float) -> void:
+	var col := _g(Color("#2f8f5b").lerp(_leaf(0), 0.4).lerp(_tc("hill_far" if far else "hill_near"), 0.42 if far else 0.22))
+	col.a = a
+	var pts := PackedVector2Array()
+	var step := 12.0 if far else 17.0
+	var x := -40.0
+	var i := 0
+	while x <= vs.x + 40.0:
+		var base := _hfar(x) if far else _hnear(x)
+		var th := (8.0 + 8.0 * _hash(i)) if far else (14.0 + 12.0 * _hash(i + 77))
+		pts.append(Vector2(x, base + 4.0))
+		pts.append(Vector2(x + step * 0.5, base - th))
+		x += step
+		i += 1
+	pts.append(Vector2(x, _horizon() + 6.0))
+	pts.append(Vector2(-40.0, _horizon() + 6.0))
+	_fill(pts, col)
+
+
+func _far_village(a: float) -> void:
+	var xs: Array[float] = [0.06, 0.15, 0.3, 0.37, 0.65, 0.73, 0.83, 0.95]
+	var roofs: Array[Color] = [Color("#ff5d5d"), Color("#4a90e2"), Color("#ff8a3d"), Color("#8e6bd8")]
+	var hf := _tc("hill_far")
+	var wall := _g(Color("#fff1d6").lerp(hf, 0.3))
+	wall.a = a
+	for i in xs.size():
+		var x := xs[i] * vs.x
+		var by := _hfar(x) + 5.0
+		var roof := _g(roofs[i % roofs.size()].lerp(hf, 0.3))
+		roof.a = a
+		draw_rect(Rect2(x - 8, by - 12, 16, 12), wall)
+		_fill(PackedVector2Array([Vector2(x - 11, by - 11), Vector2(x + 11, by - 11), Vector2(x, by - 21)]), roof)
+		if night > 0.1:
+			draw_rect(Rect2(x - 3, by - 8, 4, 4), Color(1, 0.85, 0.4, a * night))
+	var cx := vs.x * 0.22
+	var cy := _hfar(cx) + 5.0
+	draw_rect(Rect2(cx - 6, cy - 30, 12, 30), wall)
+	var dome := _g(Color("#ffd23f").lerp(hf, 0.25))
+	dome.a = a
+	_dot(Vector2(cx, cy - 32), 7.0, dome)
+	draw_line(Vector2(cx, cy - 38), Vector2(cx, cy - 48), dome, 2.0)
+
+
+func _far_windmill(a: float) -> void:
+	var x := vs.x * 0.86
+	var by := _hnear(x) + 3.0
+	var col := _g(Color("#fff1d6").lerp(_tc("hill_near"), 0.2))
+	col.a = a
+	_fill(PackedVector2Array([Vector2(x - 8, by), Vector2(x + 8, by), Vector2(x + 5, by - 34), Vector2(x - 5, by - 34)]), col)
+	var roof := _g(Color("#d9543f"))
+	roof.a = a
+	_fill(PackedVector2Array([Vector2(x - 7, by - 33), Vector2(x + 7, by - 33), Vector2(x, by - 42)]), roof)
+	var c := Vector2(x, by - 34)
+	for i in 4:
+		var ang := clock * 1.1 + float(i) * PI * 0.5
+		draw_line(c, c + Vector2(cos(ang), sin(ang)) * 22.0, col, 3.0)
+
+
+func _far_farm(a: float) -> void:
+	for spec: Vector2 in [Vector2(0.18, 1.0), Vector2(0.8, 0.8)]:
+		var x := spec.x * vs.x
+		var k := spec.y
+		var by := _hnear(x) + 4.0
+		var red := _g(Color("#d9443a").lerp(_tc("hill_near"), 0.2))
+		red.a = a
+		_fill(PackedVector2Array([
+			Vector2(x - 16 * k, by), Vector2(x + 16 * k, by), Vector2(x + 16 * k, by - 16 * k),
+			Vector2(x, by - 26 * k), Vector2(x - 16 * k, by - 16 * k),
+		]), red)
+		var silo := _g(Color("#d3d9e2"))
+		silo.a = a
+		draw_rect(Rect2(x + 18 * k, by - 30 * k, 9 * k, 30 * k), silo)
+		_dot(Vector2(x + 22.5 * k, by - 30 * k), 4.5 * k, silo)
+		if night > 0.1:
+			draw_rect(Rect2(x - 3 * k, by - 14 * k, 6 * k, 5 * k), Color(1, 0.85, 0.4, a * night))
+
+
+func _skyline(h: float, a: float) -> void:
+	var pal: Array[Color] = [
+		Color("#ff9aa2"), Color("#ffd166"), Color("#8fd3ff"), Color("#b5e48c"), Color("#c9a7ff"), Color("#ffb47a"),
+	]
+	var x := -30.0
+	var i := 0
+	while x < vs.x + 30.0:
+		var bw := 30.0 + 24.0 * _hash(i * 3 + 1)
+		var center := 1.0 - clampf(absf(x - vs.x * 0.5) / (vs.x * 0.55), 0.0, 1.0)
+		var bh := (22.0 + 40.0 * _hash(i * 5 + 2)) * (0.8 + 0.7 * center)
+		var col := _g(pal[i % pal.size()]).lerp(sky_bot_now, 0.42)
+		col.a = a
+		var top := h + 4.0 - bh
+		draw_rect(Rect2(x, top, bw - 3.0, bh), col)
+		if i % 4 == 1:
+			draw_line(Vector2(x + bw * 0.5, top), Vector2(x + bw * 0.5, top - 10.0), col, 2.0)
+		if night > 0.05:
+			var wc := Color(1.0, 0.86, 0.45, a * night * 0.9)
+			var rows := int((bh - 10.0) / 11.0)
+			for r in rows:
+				for c in 2:
+					if _hash(i * 31 + r * 7 + c) > 0.4:
+						draw_rect(Rect2(x + 5.0 + float(c) * (bw - 16.0) * 0.6, top + 6.0 + float(r) * 11.0, 4.0, 5.0), wc)
+		x += bw
+		i += 1
+
+
+# --- Ground ----------------------------------------------------------------
+
+func _side_quad(b: Vector2, o0: float, o1: float, d0: float, d1: float, col: Color, side: int = 0) -> void:
+	if side <= 0:
+		_quad(b.x - o1, b.x - o0, d0, d1, col)
+	if side >= 0:
+		_quad(b.y + o0, b.y + o1, d0, d1, col)
+
+
+func _draw_biome_ground(w: float, d_lo: float, b: Vector2) -> void:
+	var k0 := floori((w + d_lo) / BIOME_LEN)
+	var k1 := floori((w + VIEW_DIST * 2.5) / BIOME_LEN)
+	for k in range(k0, k1 + 1):
+		var a := maxf(d_lo, float(k) * BIOME_LEN - w)
+		var z := minf(float(k + 1) * BIOME_LEN - w, 60000.0)
+		if k == k1:
+			z = 60000.0
+		if z > a:
+			_ground_run(_seg_biome(k), k, a, z, b, w)
+
+
+func _ground_run(bi: int, k: int, a: float, z: float, b: Vector2, w: float) -> void:
+	var far := 14000.0
+	var snow := _season() == "snow"
+	match bi:
+		B_FOREST:
+			var c := _g(_tc("ground").lerp(_tc("verge"), 0.75))
+			c.a = 0.55
+			_side_quad(b, VERGE + 60.0, far, a, z, c)
+		B_MOUNT:
+			var c := _g(_tc("ground").lerp(Color("#9fae9c"), 0.08 if snow else 0.32))
+			c.a = 0.6
+			_side_quad(b, VERGE + 40.0, far, a, z, c)
+		B_FARM:
+			var ca := _g(_tc("field_a"))
+			var cb := _g(_tc("field_b"))
+			ca.a = 0.92
+			cb.a = 0.92
+			for i in FIELD_N:
+				var o0 := FIELD0 + float(i) * FIELD_W
+				_side_quad(b, o0, o0 + FIELD_W - 10.0, a, z, ca if i % 2 == 0 else cb)
+		B_MEADOW:
+			var fa := maxf(a, (float(k) + 0.14) * BIOME_LEN - w)
+			var fz := minf(z, (float(k) + 0.4) * BIOME_LEN - w)
+			if fz <= fa:
+				return
+			var pal: Array[Color] = [Color("#ff5a6e"), Color("#ffd84a"), Color("#ff8fc8"), Color("#b88cff"), Color("#ff9f45")]
+			match _season():
+				"leaves":
+					pal = [Color("#f08a3c"), Color("#e85d3a"), Color("#f5c04a"), Color("#c8553d")]
+				"snow":
+					pal = [Color("#ffffff"), Color("#eef5fc")]
+			for i in 12:
+				var o0 := 140.0 + float(i) * 96.0
+				var col := _g(pal[(i + k) % pal.size()])
+				col.a = 0.94
+				_side_quad(b, o0, o0 + 74.0, fa, fz, col)
+		B_LAKE:
+			var sand := _g(_tc("sand"))
+			sand.a = 0.95
+			_side_quad(b, VERGE, VERGE + 90.0, a, z, sand, -1)
+			_side_quad(b, VERGE, VERGE + SAND, a, z, sand, 1)
+			var wat := _g(_tc("water"))
+			_side_quad(b, VERGE + SAND, far, a, z, wat, 1)
+			var deep := wat.darkened(0.08)
+			_side_quad(b, VERGE + SAND + 300.0, far, a, z, deep, 1)
+			var foam := _g(Color(1, 1, 1, 0.8))
+			_side_quad(b, VERGE + SAND - 3.0, VERGE + SAND + 7.0, a, z, foam, 1)
+		B_VILLAGE:
+			var path := _g(_tc("sand").lerp(Color("#d9b27a"), 0.12 if snow else 0.5))
+			path.a = 0.9
+			_side_quad(b, VERGE + 150.0, VERGE + 186.0, a, z, path, -1)
+		B_TOWN:
+			var pav := _g(Color("#e2d9cf").lerp(Color("#f4f8fc"), 0.65 if snow else 0.0))
+			var line := _g(Color("#bfb3a6"))
+			_side_quad(b, VERGE, VERGE + WALK, a, z, pav)
+			_side_quad(b, VERGE, VERGE + 8.0, a, z, line)
+			_side_quad(b, VERGE + WALK - 6.0, VERGE + WALK, a, z, line)
+			var tz := minf(z, 1400.0)
+			var dd := ceilf((w + a) / 80.0) * 80.0 - w
+			while dd < tz:
+				_side_quad(b, VERGE, VERGE + WALK, dd, dd + 3.0, line)
+				dd += 80.0
+
+
+func _draw_rivers(w: float, d_lo: float, b: Vector2, run: bool) -> void:
+	var k0 := floori((w + d_lo - RIVER_W) / BIOME_LEN)
+	var k1 := floori((w + VIEW_DIST * 1.6) / BIOME_LEN)
+	var hw := RIVER_W * 0.5
+	var winter := _season() == "snow"
+	for k in range(k0, k1 + 1):
+		var rc := _river_c(k)
+		if rc < -1.0e8:
+			continue
+		var dc := rc - w
+		if dc + hw + 50.0 < d_lo or dc - hw > VIEW_DIST * 1.6:
+			continue
+		var big := 16000.0
+		var bank := _g(_tc("sand").lerp(_tc("verge"), 0.35))
+		var wat := _g(_tc("water"))
+		_quad(-big, big, maxf(d_lo, dc - hw - 22.0), dc + hw + 22.0, bank)
+		var w0 := maxf(d_lo, dc - hw)
+		if dc + hw > w0:
+			_quad(-big, big, w0, dc + hw, wat)
+			_quad(-big, big, maxf(d_lo, dc - hw * 0.4), maxf(d_lo, dc + hw * 0.4), wat.darkened(0.06))
+		var wl := Color(1, 1, 1, 0.6)
+		for i in 12:
+			var dd := dc + (float(i % 3) - 1.0) * hw * 0.55
+			if dd < d_lo + 4.0:
+				continue
+			var flow := 0.0 if winter else clock * 50.0
+			var xf := fposmod(float(i) * 263.0 + flow, 2400.0) - 1200.0 + vs.x * 0.5
+			if xf > b.x - 80.0 and xf < b.y + 40.0:
+				continue
+			var s := _scale_at(dd)
+			draw_line(_proj(xf, dd), _proj(xf + (60.0 if winter else 46.0), dd + (20.0 if winter else 0.0)), wl, maxf(1.0, 3.0 * s))
+		# The bridge: wooden deck, then the road again with its kerbs and dashes.
+		var dk0 := maxf(d_lo, dc - hw - 40.0)
+		var dk1 := dc + hw + 40.0
+		_quad(b.x - 28.0, b.y + 28.0, dk0, dk1, _g(Color("#b98a5a")))
+		_quad(b.x - 28.0, b.y + 28.0, maxf(d_lo, dk1 - 8.0), dk1, _g(Color("#8f6440")))
+		_quad(b.x, b.y, dk0, dk1, road_cols[0])
+		_quad(b.x, b.x + KERB, dk0, dk1, road_cols[2])
+		_quad(b.y - KERB, b.y, dk0, dk1, road_cols[2])
+		for i in range(1, LANES):
+			var lx := (_lane_x(i - 1) + _lane_x(i)) * 0.5
+			if run:
+				continue
+			var q0 := maxf(dk0, dc - 70.0)
+			if dc + 10.0 > q0:
+				_quad(lx - 7.0, lx + 7.0, q0, dc + 10.0, road_cols[4])
+
+
+func _draw_tufts(w: float, b: Vector2) -> void:
+	var se := _season()
+	var grass := _g(_tc("verge").darkened(0.15))
+	var flower_cols: Array[Color] = [Color("#ffffff"), Color("#ffe14a"), Color("#ff8fb8")]
+	for t in tufts:
+		var wp := t.x + TUFT_T * ceilf((w - 200.0 - t.x) / TUFT_T)
+		var dist := wp - w
+		if dist > 2600.0:
+			continue
+		var s := _scale_at(dist)
+		var lat := t.y
+		var x := b.x - lat if t.z < 0.0 else b.y + lat
+		var p := _proj(x, dist)
+		if p.x < -30.0 or p.x > vs.x + 30.0 or p.y > vs.y + 30.0:
+			continue
+		if _river_gap(wp) < RIVER_W * 0.5 + 30.0:
+			continue
+		var bi := _biome_at(wp)
+		var v := int(t.w)
+		var sz := s * (1.2 + 0.15 * float(v % 3))
+		if bi == B_LAKE and t.z > 0.0 and lat > VERGE + SAND + 10.0:
+			if se == "snow":
+				draw_line(p + Vector2(-14, 0) * sz, p + Vector2(10, 3) * sz, Color(1, 1, 1, 0.7), maxf(1.0, 2.0 * s))
+			else:
+				var bob := sin(clock * 2.0 + float(v)) * 3.0 * s
+				draw_arc(p + Vector2(0, bob), 12.0 * sz, PI + 0.5, TAU - 0.5, 6, Color(1, 1, 1, 0.7), maxf(1.0, 3.0 * s))
+			continue
+		if bi == B_LAKE and lat < VERGE + (SAND if t.z > 0.0 else 90.0):
+			continue
+		if bi == B_TOWN and lat < VERGE + WALK + 10.0:
+			continue
+		if bi == B_FARM and lat > FIELD0 - 10.0 and lat < FIELD0 + FIELD_W * FIELD_N:
+			continue
+		if _in_field(wp) and lat > 130.0 and lat < 1300.0:
+			continue
+		if se == "snow":
+			_oval(p, 10.0 * sz, 3.6 * sz, _g(Color("#ffffff")))
+			if v % 3 == 0:
+				_sparkle(p + Vector2(0, -6.0 * sz), 4.0 * sz * (0.6 + 0.4 * sin(clock * 3.0 + float(v))), Color(1, 1, 1, 0.9))
+			continue
+		if bi == B_MOUNT and v % 2 == 0:
+			_oval(p + Vector2(0, -2) * sz, 7.0 * sz, 4.0 * sz, _g(Color("#a9b3c2")))
+			continue
+		_fill(PackedVector2Array([
+			p + Vector2(-7, 0) * sz, p + Vector2(-5, -10) * sz, p + Vector2(-1.5, -2) * sz, p + Vector2(1, -13) * sz,
+			p + Vector2(3, -2) * sz, p + Vector2(6, -9) * sz, p + Vector2(7, 0) * sz,
+		]), grass)
+		if se == "leaves" and v % 2 == 0:
+			_leaf_shape(p + Vector2(8, -2) * sz, 5.0 * sz, float(v), _g(Color("#e8822a") if v % 4 == 0 else Color("#f2a93b")))
+		elif (bi == B_MEADOW or bi == B_VILLAGE) and v % 3 == 0:
+			_dot(p + Vector2(1, -14) * sz, 2.6 * sz, _g(flower_cols[v % flower_cols.size()]))
+
+
+# --- Night lights ----------------------------------------------------------
+
+func _draw_beams() -> void:
+	if night < 0.03:
+		return
+	var cp := Vector2(car_x + edge, _car_y())
+	_oval(cp + Vector2(0, 30), 120.0, 40.0, Color(1, 0.9, 0.6, 0.14 * night))
+	if bool(_hero().run):
+		return
+	var a := night * 0.42
+	var near_c := Color(1, 0.93, 0.62, a)
+	var far_c := Color(1, 0.93, 0.62, 0.0)
+	for sx in [-1.0, 1.0]:
+		var o := cp + Vector2(22.0 * float(sx), -60.0)
+		var fx := cp.x + 40.0 * float(sx)
+		draw_polygon(PackedVector2Array([o + Vector2(-11, 0), o + Vector2(11, 0), _proj(fx + 150.0, 1000.0), _proj(fx - 150.0, 1000.0)]),
+			PackedColorArray([near_c, near_c, far_c, far_c]))
+
+
+func _draw_fireflies() -> void:
+	if night < 0.05 or _season() == "snow":
+		return
+	var w := _world()
+	var b := _road_bounds()
+	for f in flies:
+		var wp := f.x + FLY_T * ceilf((w - 150.0 - f.x) / FLY_T)
+		var dist := wp - w
+		var s := _scale_at(dist)
+		var lat := absf(f.y)
+		var x := b.x - lat if f.y < 0.0 else b.y + lat
+		x += sin(clock * 0.7 + f.w) * 30.0
+		var p := _proj(x, dist) + Vector2(0, -(f.z + sin(clock * 1.3 + f.w) * 14.0) * s)
+		if p.x < -20.0 or p.x > vs.x + 20.0:
+			continue
+		var pulse := 0.5 + 0.5 * sin(clock * 3.0 + f.w * 3.0)
+		var a := night * pulse
+		_dot(p, 12.0 * s + 3.0, Color(1, 0.95, 0.4, 0.22 * a))
+		_dot(p, 3.0 * s + 1.2, Color(1, 1, 0.7, a))
+
+
+# --- Decor: what grows where -----------------------------------------------
+
+func _kinds(b: int, w: float) -> Array:
+	if _in_field(w):
+		return FIELD_KINDS
+	return KINDS[b]
+
+
+## Roadside rhythm (fences, poles, lamps, street fronts), rebuilt every frame from world position.
+func _rhythm(list: Array[Dictionary], w: float) -> void:
+	var k0 := floori((w - 250.0) / RHYTHM)
+	var k1 := floori((w + VIEW_DIST) / RHYTHM)
+	for k in range(k0, k1 + 1):
+		var wk := float(k) * RHYTHM
+		var mid := wk + RHYTHM * 0.5
+		var bi := _biome_at(mid)
+		var wet := _river_gap(mid) < RIVER_W * 0.5 + RHYTHM * 0.5 + 40.0
+		var m := posmod(k, 20)
+		match bi:
+			B_MEADOW:
+				if not wet and not _in_field(mid):
+					if m < 4:
+						_fence2(list, "rail", wk, VERGE + 40.0, k)
+					elif m >= 10 and m < 13:
+						_fence2(list, "hedge", wk, VERGE + 40.0, k)
+				if posmod(k, 2) == 0 and not wet:
+					_post(list, "marker", wk, 1 if posmod(k, 4) == 0 else -1, VERGE * 0.5, 0)
+			B_FOREST:
+				if not wet:
+					_post(list, "marker", wk, 1 if posmod(k, 2) == 0 else -1, VERGE * 0.5, 0)
+			B_MOUNT:
+				list.append({"kind": "guard", "w": wk, "wb": wk + RHYTHM, "side": 1, "off": 22.0, "tint": 0})
+				if posmod(k, 2) == 0:
+					_post(list, "marker", wk, -1, VERGE * 0.5, 0)
+			B_LAKE:
+				if posmod(k, 2) == 0:
+					_post(list, "lamp", wk, -1, VERGE + 24.0, 1)
+			B_VILLAGE:
+				if not wet and posmod(k, 7) < 5:
+					_fence2(list, "picket", wk, VERGE + 34.0, floori(float(k) / 7.0))
+				if posmod(k, 2) == 0 and not wet:
+					_post(list, "pole", wk + 2.0, -1, VERGE + 100.0, 0)
+			B_FARM:
+				if not wet and posmod(k, 9) < 6:
+					_fence2(list, "rail", wk, VERGE + 40.0, k)
+				if posmod(k, 2) == 1 and not wet:
+					_post(list, "marker", wk, 1 if posmod(k, 4) == 1 else -1, VERGE * 0.5, 0)
+			B_TOWN:
+				_post(list, "building", wk + 60.0, -1, 300.0, posmod(k * 7 + 3, 16))
+				_post(list, "building", wk + 210.0, 1, 300.0, posmod(k * 5 + 1, 16))
+				_post(list, "lamp", wk, -1 if posmod(k, 2) == 0 else 1, VERGE + 22.0, 0)
+				if posmod(k, 2) == 1:
+					_post(list, "tree_pot", wk + 150.0, 1 if posmod(k, 4) == 1 else -1, VERGE + 118.0, posmod(k, 5))
+				if posmod(k, 8) == 4:
+					list.append({"kind": "bunting", "w": wk + 100.0, "side": 0, "off": 0.0, "tint": 0, "s": 1.0})
+	# Events: bridges over rivers, a stone viaduct with a little train in the mountains.
+	var e0 := floori((w - 400.0) / BIOME_LEN)
+	var e1 := floori((w + VIEW_DIST) / BIOME_LEN)
+	for k in range(e0, e1 + 1):
+		var rc := _river_c(k)
+		if rc > -1.0e8 and rc - w > -400.0 and rc - w < VIEW_DIST + 200.0:
+			var hw := RIVER_W * 0.5 + 34.0
+			for sd in [-1, 1]:
+				list.append({"kind": "bridge", "w": rc - hw, "wb": rc + hw, "side": sd, "off": 14.0, "tint": 0})
+		if _seg_biome(k) == B_LAKE:
+			var lw := (float(k) + 0.5) * BIOME_LEN
+			if lw - w > -300.0 and lw - w < VIEW_DIST:
+				list.append({"kind": "lighthouse", "w": lw, "side": 1, "off": 1150.0, "tint": 0, "s": 1.25})
+		if _seg_biome(k) == B_MOUNT:
+			var vw := (float(k) + 0.45) * BIOME_LEN
+			if vw - w > -300.0 and vw - w < VIEW_DIST:
+				list.append({"kind": "viaduct", "w": vw, "side": 0, "off": 0.0, "tint": 0, "s": 1.0})
+
+
+func _fence2(list: Array[Dictionary], kind: String, wk: float, off: float, wseed: int) -> void:
+	for sd in [-1, 1]:
+		list.append({"kind": kind, "w": wk, "wb": wk + RHYTHM, "side": sd, "off": off, "tint": posmod(wseed, 4)})
+
+
+func _post(list: Array[Dictionary], kind: String, wk: float, side: int, off: float, tint: int) -> void:
+	list.append({"kind": kind, "w": wk, "side": side, "off": off, "tint": tint, "s": 1.0, "ph": float(tint)})
+
+
+func _draw_thing(d: Dictionary, w: float, b: Vector2, winter: bool) -> void:
+	var kind := str(d.kind)
+	if kind in FENCES:
+		_draw_fence(d, w, b)
+		return
+	if kind == "grove":
+		_draw_grove(d, w, b, winter)
+		return
+	var dist := float(d.w) - w
+	if dist < -260.0 or dist > VIEW_DIST:
+		return
+	var s := _scale_at(dist)
+	var side := int(d.side)
+	var x := vs.x * 0.5
+	if side != 0:
+		x = b.x - float(d.off) if side < 0 else b.y + float(d.off)
+	var p := _proj(x, dist)
+	var sc := s * float(d.get("s", 1.0))
+	if side != 0 and (p.x < -260.0 * sc or p.x > vs.x + 260.0 * sc):
+		return
+	if p.y - 320.0 * sc > vs.y:
+		return
+	var fn := _decor_fn(kind, d, winter)
+	if not fn.is_valid():
+		return
+	var line := clampf(3.4 * s, 0.0, 3.4)
+	if fn_sh > 0.0:
+		_shadow(p + Vector2(0, 2.0 * sc), fn_sh * sc, fn_sh * 0.28 * sc, 0.16)
+	var fx := sc
+	if bool(d.get("flip", false)):
+		fx = -sc
+	if kind == "lamp":
+		fx = sc if side < 0 else -sc
+	var rot := 0.0
+	if kind == "boat" or kind == "buoy" or kind == "duck":
+		var ph := float(d.get("ph", 0.0))
+		rot = sin(clock * 1.3 + ph) * 0.06
+		p.y += sin(clock * 1.7 + ph) * 2.0 * sc
+	_sticker(fn, p, rot, Vector2(fx, sc), line)
+	if kind == "pole":
+		_wires(x, dist, s)
+
+
+func _draw_grove(d: Dictionary, w: float, b: Vector2, winter: bool) -> void:
+	var bi := int(d.get("biome", B_FOREST))
+	var tint := int(d.tint)
+	var side := int(d.side)
+	var mix: Array[String] = ["pine", "tree", "pine", "birch"]
+	if bi == B_MOUNT:
+		mix = ["pine", "pine", "pine", "tree"]
+	elif bi == B_MEADOW:
+		mix = ["tree", "bush", "tree", "birch"]
+	# Back to front: [lateral shift, depth shift, scale].
+	var specs: Array[Vector3] = [Vector3(60, 90, 1.08), Vector3(-55, 45, 0.94), Vector3(10, 0, 1.0), Vector3(-15, -55, 0.82)]
+	for i in specs.size():
+		var sp := specs[i]
+		if i == 3 and tint % 2 == 1:
+			continue
+		var dist := float(d.w) + sp.y - w
+		if dist < -260.0 or dist > VIEW_DIST:
+			continue
+		var s := _scale_at(dist)
+		var off := maxf(VERGE + 50.0, float(d.off) + sp.x)
+		var x := b.x - off if side < 0 else b.y + off
+		var p := _proj(x, dist)
+		var sc := s * float(d.s) * sp.z
+		if p.x < -200.0 * sc or p.x > vs.x + 200.0 * sc or p.y - 300.0 * sc > vs.y:
+			continue
+		var mk := mix[(tint + i) % mix.size()]
+		var fn := _decor_fn(mk, d, winter)
+		if not fn.is_valid():
+			continue
+		_shadow(p + Vector2(0, 2.0 * sc), fn_sh * sc, fn_sh * 0.28 * sc, 0.16)
+		_sticker(fn, p, 0.0, Vector2(-sc if (i + tint) % 2 == 0 else sc, sc), clampf(3.4 * s, 0.0, 3.4))
+
+
+func _decor_fn(kind_in: String, d: Dictionary, winter: bool) -> Callable:
+	var kind := kind_in
+	var tint := int(d.tint)
+	var ph := float(d.get("ph", 0.0))
+	fn_sh = 30.0
+	if winter:
+		match kind:
+			"flowers", "flowerbed", "mushroom":
+				kind = "snowman" if tint == 0 else "drift"
+			"umbrella":
+				kind = "snowman" if tint % 2 == 0 else "drift"
+			"butterfly", "hedgehog":
+				kind = ""
+	elif kind == "butterfly" and night > 0.5:
+		kind = ""
+	elif kind == "wheat" and _season() == "leaves" and tint % 2 == 0:
+		kind = "pumpkin"
+	match kind:
+		"tree":
+			fn_sh = 36.0
+			return _d_tree.bind(tint)
+		"birch":
+			return _d_birch.bind(tint)
+		"pine":
+			fn_sh = 34.0
+			return _d_pine.bind(winter)
+		"bush":
+			return _d_bush.bind(tint)
+		"flowers":
+			fn_sh = 20.0
+			return _d_flowers.bind(tint)
+		"flowerbed":
+			fn_sh = 0.0
+			return _d_flowerbed.bind(tint)
+		"mushroom":
+			fn_sh = 15.0
+			return _d_mushroom
+		"rock":
+			fn_sh = 24.0
+			return _d_rock.bind(winter)
+		"house":
+			fn_sh = 52.0
+			return _d_house.bind(tint, winter)
+		"snowman":
+			fn_sh = 22.0
+			return _d_snowman
+		"butterfly":
+			fn_sh = 10.0
+			return _d_butterfly.bind(tint, float(d.w))
+		"stump":
+			fn_sh = 26.0
+			return _d_stump.bind(winter)
+		"hedgehog":
+			fn_sh = 26.0
+			return _d_hedgehog
+		"bunny":
+			fn_sh = 16.0
+			return _d_bunny_npc.bind(tint, ph)
+		"boulder":
+			fn_sh = 46.0
+			return _d_boulder.bind(winter)
+		"waterfall":
+			fn_sh = 0.0
+			return _d_waterfall.bind(winter)
+		"cabin":
+			fn_sh = 54.0
+			return _d_cabin.bind(tint, winter)
+		"umbrella":
+			fn_sh = 36.0
+			return _d_umbrella.bind(tint)
+		"reeds":
+			fn_sh = 0.0
+			return _d_reeds
+		"boat":
+			fn_sh = 0.0
+			return _d_boat.bind(tint)
+		"duck":
+			fn_sh = 0.0
+			return _d_duckling
+		"buoy":
+			fn_sh = 0.0
+			return _d_buoy
+		"lighthouse":
+			fn_sh = 0.0
+			return _d_lighthouse.bind(winter)
+		"well":
+			fn_sh = 36.0
+			return _d_well.bind(winter)
+		"windmill":
+			fn_sh = 40.0
+			return _d_windmill.bind(ph, winter)
+		"barn":
+			fn_sh = 66.0
+			return _d_barn.bind(tint, winter)
+		"silo":
+			fn_sh = 26.0
+			return _d_silo.bind(winter)
+		"haystack":
+			fn_sh = 38.0
+			return _d_haystack.bind(winter)
+		"haybale":
+			fn_sh = 44.0
+			return _d_haybale.bind(tint, winter)
+		"hen":
+			fn_sh = 16.0
+			return _d_hen.bind(ph)
+		"sunflowers":
+			fn_sh = 40.0
+			return _d_sunflowers.bind(tint)
+		"wheat":
+			fn_sh = 30.0
+			return _d_wheat.bind(tint)
+		"pumpkin":
+			fn_sh = 26.0
+			return _d_pumpkin.bind(tint)
+		"scarecrow":
+			fn_sh = 24.0
+			return _d_scarecrow.bind(tint)
+		"cow":
+			fn_sh = 40.0
+			return _d_cow.bind(ph)
+		"sheep":
+			fn_sh = 30.0
+			return _d_sheep.bind(ph)
+		"building":
+			fn_sh = 74.0
+			return _d_building.bind(tint, winter)
+		"lamp":
+			fn_sh = 10.0
+			return _d_lamp.bind(tint)
+		"bench":
+			fn_sh = 32.0
+			return _d_bench.bind(winter)
+		"hydrant":
+			fn_sh = 12.0
+			return _d_hydrant
+		"tree_pot":
+			fn_sh = 18.0
+			return _d_tree_pot.bind(tint)
+		"marker":
+			fn_sh = 6.0
+			return _d_marker
+		"pole":
+			fn_sh = 8.0
+			return _d_pole
+		"drift":
+			fn_sh = 0.0
+			return _d_drift.bind(tint)
+		"viaduct":
+			fn_sh = 0.0
+			return _d_viaduct.bind(winter)
+		"bunting":
+			fn_sh = 0.0
+			return _d_bunting
+	return Callable()
+
+
+## Fences run along the road between two depths, so they are drawn in screen space (still with ink).
+func _draw_fence(d: Dictionary, w: float, b: Vector2) -> void:
+	var kind := str(d.kind)
+	var side := int(d.side)
+	var x := b.x - float(d.off) if side < 0 else b.y + float(d.off)
+	var da := maxf(float(d.w) - w, -240.0)
+	var db := minf(float(d.wb) - w, VIEW_DIST)
+	if db <= da:
+		return
+	var pa := _proj(x, da)
+	var pb := _proj(x, db)
+	if (pa.x < -40.0 and pb.x < -40.0) or (pa.x > vs.x + 40.0 and pb.x > vs.x + 40.0) or pb.y > vs.y + 10.0:
+		return
+	var sa := _scale_at(da)
+	var sb := _scale_at(db)
+	var ia := clampf(3.2 * sa, 0.5, 3.2)
+	var ib := clampf(3.2 * sb, 0.5, 3.2)
+	var winter := _season() == "snow"
+	if kind == "hedge":
+		var green := _g(Color("#3f9a4a").lerp(_tc("verge"), 0.3))
+		var hh := 34.0
+		_fill(PackedVector2Array([pa + Vector2(0, ia), pa + Vector2(0, -hh * sa - ia), pb + Vector2(0, -hh * sb - ib), pb + Vector2(0, ib)]), INK)
+		_fill(PackedVector2Array([pa, pa + Vector2(0, -hh * sa), pb + Vector2(0, -hh * sb), pb]), green)
+		var top := _g(Color("#fbfdff")) if winter else green.lightened(0.18)
+		_fill(PackedVector2Array([pa + Vector2(0, -hh * sa), pb + Vector2(0, -hh * sb), pb + Vector2(0, -hh * sb * 0.72), pa + Vector2(0, -hh * sa * 0.72)]), top)
+		return
+	var col := Color("#b07a4a")
+	var post := Color("#8a5a36")
+	var hgt := 40.0
+	var rails: Array[Vector2] = [Vector2(14, 20), Vector2(28, 34)]
+	var step := 100.0
+	var pw := 9.0
+	var pointed := false
+	match kind:
+		"picket":
+			var pal: Array[Color] = [Color("#fffaf0"), Color("#ffe0e6"), Color("#e2f1ff"), Color("#fff6b8")]
+			col = pal[int(d.tint) % pal.size()]
+			post = col
+			hgt = 40.0
+			rails = [Vector2(12, 17), Vector2(26, 31)]
+			step = 30.0
+			pw = 10.0
+			pointed = true
+		"guard":
+			col = Color("#d7dde6")
+			post = Color("#8f98a8")
+			hgt = 28.0
+			rails = [Vector2(16, 30)]
+			step = 80.0
+			pw = 6.0
+		"bridge":
+			col = Color("#c98a4b")
+			post = Color("#9b6a43")
+			hgt = 44.0
+			rails = [Vector2(18, 22), Vector2(36, 44)]
+			step = 40.0
+			pw = 9.0
+	var c := _g(col)
+	var cp := _g(post)
+	for r in rails:
+		_fill(PackedVector2Array([
+			pa + Vector2(0, -r.y * sa - ia), pb + Vector2(0, -r.y * sb - ib), pb + Vector2(0, -r.x * sb + ib), pa + Vector2(0, -r.x * sa + ia),
+		]), INK)
+	for r in rails:
+		_fill(PackedVector2Array([
+			pa + Vector2(0, -r.y * sa), pb + Vector2(0, -r.y * sb), pb + Vector2(0, -r.x * sb), pa + Vector2(0, -r.x * sa),
+		]), c)
+		if kind == "guard":
+			_fill(PackedVector2Array([
+				pa + Vector2(0, -(r.x + 5.0) * sa), pb + Vector2(0, -(r.x + 5.0) * sb), pb + Vector2(0, -(r.x + 8.0) * sb), pa + Vector2(0, -(r.x + 8.0) * sa),
+			]), _g(Color("#ff6a5a")))
+	var m0 := ceili((w + da) / step)
+	var m1 := floori((w + db) / step)
+	for m in range(m1, m0 - 1, -1):
+		var dd := float(m) * step - w
+		var s := _scale_at(dd)
+		if s < 0.07 or (s < 0.2 and kind == "picket" and m % 2 == 1):
+			continue
+		var p := _proj(x, dd)
+		if p.x < -20.0 or p.x > vs.x + 20.0:
+			continue
+		var hw := pw * 0.5 * s
+		var ph := hgt * s
+		var i := clampf(3.2 * s, 0.5, 3.2)
+		if pointed:
+			_fill(PackedVector2Array([
+				p + Vector2(-hw - i, i), p + Vector2(hw + i, i), p + Vector2(hw + i, -ph + hw), p + Vector2(0, -ph - hw * 0.8 - i * 1.4), p + Vector2(-hw - i, -ph + hw),
+			]), INK)
+			_fill(PackedVector2Array([
+				p + Vector2(-hw, 0), p + Vector2(hw, 0), p + Vector2(hw, -ph + hw), p + Vector2(0, -ph - hw * 0.8), p + Vector2(-hw, -ph + hw),
+			]), cp)
+		else:
+			draw_rect(Rect2(p.x - hw - i, p.y - ph - i, hw * 2.0 + i * 2.0, ph + i * 2.0), INK)
+			draw_rect(Rect2(p.x - hw, p.y - ph, hw * 2.0, ph), cp)
+		if winter:
+			draw_rect(Rect2(p.x - hw, p.y - ph - 2.0 * s, hw * 2.0, 3.0 * s), _g(Color("#fbfdff")))
+
+
+func _wires(x: float, dist: float, s: float) -> void:
+	var d2 := dist + RHYTHM * 2.0
+	if d2 > VIEW_DIST:
+		return
+	var s2 := _scale_at(d2)
+	var col := _g(Color("#4a4058"))
+	for cx in [-22.0, 22.0]:
+		var a := _proj(x, dist) + Vector2(float(cx) * s, -163.0 * s)
+		var z := _proj(x, d2) + Vector2(float(cx) * s2, -163.0 * s2)
+		var ctl := (a + z) * 0.5 + Vector2(0, 26.0 * (s + s2))
+		var pts := PackedVector2Array()
+		for j in 7:
+			var t := float(j) / 6.0
+			pts.append(a * (1.0 - t) * (1.0 - t) + ctl * 2.0 * (1.0 - t) * t + z * t * t)
+		draw_polyline(pts, col, maxf(1.0, 1.8 * s))
+
+
+# --- New roadside stickers (origin = the point on the ground) ---------------
+
+func _d_birch(tint: int) -> void:
+	_rrect(Rect2(-6, -62, 12, 64), 5.0, Color("#f4f1ea"))
+	_c(Vector2(0, -88), 28.0, _leaf(1))
+	_c(Vector2(-17, -72), 18.0, _leaf(2))
+	_c(Vector2(17, -74), 17.0, _leaf(0))
+	_c(Vector2(3, -110), 18.0, _leaf(2 if tint % 2 == 0 else 3))
+	if ink:
+		return
+	for y: float in [-52.0, -38.0, -24.0, -12.0]:
+		draw_line(Vector2(-6, y), Vector2(-1, y + 2.0), _g(Color("#3b3548")), 2.5)
+	_dot(Vector2(-10, -102), 7.0, Color(1, 1, 1, 0.28))
+	if _season() == "snow":
+		_snowtop(Vector2(3, -110), 18.0)
+		_snowtop(Vector2(0, -88), 28.0)
+
+
+func _d_flowerbed(tint: int) -> void:
+	_ell(Vector2(0, -6), 44.0, 12.0, Color("#4fb05a"))
+	_ell(Vector2(-14, -10), 20.0, 9.0, Color("#5cc067"))
+	_ell(Vector2(16, -9), 18.0, 8.0, Color("#5cc067"))
+	if ink:
+		return
+	var cols: Array[Color] = [Color("#ff6b9a"), Color("#ffe14a"), Color("#c084fc"), Color("#ffffff"), Color("#ff8a5b")]
+	for i in 11:
+		var a := float(i) * 2.4
+		var q := Vector2(cos(a) * (6.0 + float(i) * 3.2), -12.0 + sin(a) * (2.0 + float(i) * 0.6))
+		_dot(q, 4.8, _g(cols[(tint + i) % cols.size()]))
+		_dot(q, 1.8, _g(Color("#ffd23f")))
+
+
+func _d_stump(winter: bool) -> void:
+	_poly(PackedVector2Array([Vector2(-26, 2), Vector2(-16, -8), Vector2(16, -8), Vector2(26, 2)]), Color("#8a5a36"))
+	_rrect(Rect2(-18, -28, 36, 30), 6.0, Color("#9b6a43"))
+	_ell(Vector2(0, -28), 18.0, 7.0, Color("#e9be8a"))
+	_rrect(Rect2(10, -14, 9, 12), 4.0, Color("#fff4e6"))
+	_ell(Vector2(14.5, -15), 9.0, 6.0, Color("#ff4d5a"))
+	if ink:
+		return
+	_oval(Vector2(0, -28), 11.0, 4.2, _g(Color("#d4a370")))
+	_oval(Vector2(0, -28), 4.5, 1.8, _g(Color("#b9834f")))
+	draw_line(Vector2(-9, -20), Vector2(-9, -4), _g(Color("#7f5434")), 2.0)
+	draw_line(Vector2(3, -18), Vector2(3, -6), _g(Color("#7f5434")), 2.0)
+	_dot(Vector2(12, -17), 1.8, _g(Color.WHITE))
+	if winter:
+		_oval(Vector2(0, -30), 17.0, 6.5, _g(Color("#fbfdff")))
+
+
+func _d_hedgehog() -> void:
+	var sp := PackedVector2Array()
+	for i in 13:
+		var a := PI + float(i) / 12.0 * PI
+		var r := 27.0 if i % 2 == 0 else 20.0
+		sp.append(Vector2(-4.0 + cos(a) * r * 1.15, -4.0 + sin(a) * r))
+	_poly(sp, Color("#7a5236"))
+	_ell(Vector2(-2, -9), 22.0, 10.0, Color("#9b6c47"))
+	_ell(Vector2(18, -9), 11.0, 8.0, Color("#f2cf9e"))
+	_c(Vector2(29, -10), 3.4, EYE)
+	_c(Vector2(-12, -1), 4.0, Color("#5a3d2a"))
+	_c(Vector2(10, -1), 4.0, Color("#5a3d2a"))
+	if ink:
+		return
+	_dot(Vector2(19, -12), 2.4, EYE)
+	_dot(Vector2(18.3, -12.8), 0.9, Color.WHITE)
+	_dot(Vector2(15, -6), 2.6, Color(1, 0.5, 0.55, 0.5))
+	if _season() == "leaves":
+		_leaf_shape(Vector2(-8, -26), 7.0, 0.6, _g(Color("#e0561f")))
+	else:
+		_dot(Vector2(-8, -27), 5.0, _g(Color("#ff4d5a")))
+
+
+func _d_bunny_npc(tint: int, ph: float) -> void:
+	var hop := -absf(sin(clock * 3.0 + ph)) * 8.0
+	var col := Color("#fffaf3") if tint % 2 == 0 else Color("#d8b48c")
+	_c(Vector2(-13, -10 + hop), 5.0, col)
+	_ell(Vector2(0, -13 + hop), 14.0, 12.0, col)
+	_cap(Vector2(-5, -34 + hop), Vector2(-9, -54 + hop), 4.5, col)
+	_cap(Vector2(5, -34 + hop), Vector2(9, -53 + hop), 4.5, col)
+	_c(Vector2(0, -31 + hop), 11.0, col)
+	if ink:
+		return
+	draw_line(Vector2(-6, -38 + hop), Vector2(-8, -50 + hop), Color(1, 0.6, 0.7, 0.8), 3.0)
+	draw_line(Vector2(5, -38 + hop), Vector2(8, -49 + hop), Color(1, 0.6, 0.7, 0.8), 3.0)
+	_dot(Vector2(-4, -33 + hop), 1.9, EYE)
+	_dot(Vector2(4, -33 + hop), 1.9, EYE)
+	_dot(Vector2(0, -29 + hop), 1.8, Color("#ff8fab"))
+	_dot(Vector2(-7, -28 + hop), 2.4, Color(1, 0.5, 0.6, 0.4))
+	_dot(Vector2(7, -28 + hop), 2.4, Color(1, 0.5, 0.6, 0.4))
+
+
+func _d_boulder(winter: bool) -> void:
+	_c(Vector2(-16, -28), 28.0, Color("#97a3b6"))
+	_c(Vector2(18, -22), 22.0, Color("#adb8c8"))
+	_c(Vector2(0, -46), 18.0, Color("#a3aec0"))
+	_rrect(Rect2(-46, -20, 88, 22), 10.0, Color("#97a3b6"))
+	if ink:
+		return
+	_dot(Vector2(-24, -40), 7.0, Color(1, 1, 1, 0.35))
+	_dot(Vector2(12, -30), 4.0, Color(1, 1, 1, 0.3))
+	if winter:
+		_snowtop(Vector2(-16, -28), 28.0)
+		_snowtop(Vector2(0, -46), 18.0)
+		_snowtop(Vector2(18, -22), 22.0)
+	else:
+		_oval(Vector2(-20, -4), 18.0, 5.0, _g(_grass()))
+
+
+func _d_waterfall(winter: bool) -> void:
+	_poly(PackedVector2Array([
+		Vector2(-120, 0), Vector2(-108, -130), Vector2(-74, -196), Vector2(-24, -222),
+		Vector2(30, -218), Vector2(82, -184), Vector2(112, -120), Vector2(124, 0),
+	]), Color("#98a1b4"))
+	var wat := Color("#dff3ff") if winter else Color("#7fd3ff")
+	_poly(PackedVector2Array([Vector2(-24, -214), Vector2(20, -214), Vector2(30, -12), Vector2(-34, -12)]), wat)
+	_ell(Vector2(-2, -8), 66.0, 14.0, Color("#bfe6fa") if winter else Color("#5cc0f2"))
+	if ink:
+		return
+	_fill(PackedVector2Array([Vector2(-108, -130), Vector2(-74, -196), Vector2(-26, -220), Vector2(-40, -120), Vector2(-74, -40)]), _g(Color("#b0b8c8")))
+	_fill(PackedVector2Array([Vector2(82, -184), Vector2(112, -120), Vector2(120, -20), Vector2(70, -60)]), _g(Color("#8892a6")))
+	for q: Vector2 in [Vector2(-74, -192), Vector2(62, -188), Vector2(86, -160)]:
+		_fill(PackedVector2Array([q + Vector2(-13, 6), q + Vector2(13, 6), q + Vector2(0, -28)]), _g(Color("#2f8f5b")))
+	if winter:
+		_fill(PackedVector2Array([
+			Vector2(-76, -194), Vector2(-24, -224), Vector2(30, -220), Vector2(84, -184),
+			Vector2(60, -180), Vector2(20, -204), Vector2(-20, -208), Vector2(-60, -184),
+		]), _g(Color("#fbfdff")))
+		for i in 5:
+			var x := -20.0 + float(i) * 9.0
+			_fill(PackedVector2Array([Vector2(x - 4, -200), Vector2(x + 4, -200), Vector2(x, -170 + float(i % 2) * 14.0)]), _g(Color("#ffffff")))
+		return
+	for i in 6:
+		var x2 := -18.0 + float(i) * 8.0
+		var y := fmod(clock * 160.0 + float(i) * 37.0, 186.0)
+		draw_line(Vector2(x2 + y * 0.04, -210.0 + y), Vector2(x2 + y * 0.04 + 1.0, -186.0 + y), Color(1, 1, 1, 0.75), 3.0)
+	for i in 5:
+		var t := fmod(clock * 1.4 + float(i) * 0.2, 1.0)
+		_dot(Vector2(-30.0 + float(i) * 14.0, -10.0 - t * 10.0), 6.0 + t * 6.0, Color(1, 1, 1, 0.75 * (1.0 - t)))
+
+
+func _d_cabin(tint: int, winter: bool) -> void:
+	_rect(Rect2(16, -106, 12, 32), Color("#8b6a5a"))
+	_rect(Rect2(-42, -56, 84, 56), Color("#b97a4a"))
+	_poly(PackedVector2Array([Vector2(-54, -50), Vector2(54, -50), Vector2(0, -98)]), Color("#7c4a3a"))
+	if not ink:
+		for y: float in [-46.0, -34.0, -22.0, -10.0]:
+			draw_line(Vector2(-42, y), Vector2(42, y), _g(Color("#9c6238")), 2.0)
+	_rrect(Rect2(-9, -32, 18, 32), 5.0, Color("#6e4630"))
+	_win(Rect2(-34, -44, 17, 15), 3.0, tint * 7 + 1)
+	_win(Rect2(17, -44, 17, 15), 3.0, tint * 7 + 2)
+	if ink:
+		return
+	if winter:
+		_fill(PackedVector2Array([Vector2(-40, -58), Vector2(40, -58), Vector2(0, -95)]), _g(Color("#fbfdff")))
+	for i in 3:
+		var t := fmod(clock * 0.45 + float(i) / 3.0, 1.0)
+		_dot(Vector2(22.0 + t * 16.0, -112.0 - t * 54.0), 5.0 + t * 9.0, Color(1, 1, 1, 0.55 * (1.0 - t)))
+
+
+func _d_umbrella(tint: int) -> void:
+	var cols: Array[Color] = [Color("#ff5d6c"), Color("#3d8bff"), Color("#ffb21f"), Color("#3cb44a"), Color("#c084fc")]
+	var c := cols[tint % cols.size()]
+	_poly(PackedVector2Array([Vector2(-46, 0), Vector2(8, 0), Vector2(26, -14), Vector2(-28, -14)]), Color("#fff4d6"))
+	_line(Vector2(0, -2), Vector2(0, -88), Color("#f4f1ea"), 4.0)
+	var dome := PackedVector2Array()
+	for i in 13:
+		var a := PI + float(i) / 12.0 * PI
+		dome.append(Vector2(cos(a) * 54.0, -84.0 + sin(a) * 32.0))
+	_poly(dome, c)
+	_c(Vector2(0, -118), 4.5, Color.WHITE)
+	if ink:
+		return
+	_fill(PackedVector2Array([Vector2(-30, 0), Vector2(-20, 0), Vector2(-2, -14), Vector2(-12, -14)]), _g(c))
+	_fill(PackedVector2Array([Vector2(-10, 0), Vector2(0, 0), Vector2(18, -14), Vector2(8, -14)]), _g(c))
+	for i in 3:
+		var a0 := PI + float(i * 2 + 1) / 6.0 * PI
+		var wedge := PackedVector2Array([Vector2(0, -84)])
+		for j in 4:
+			var a := a0 + float(j) / 3.0 * PI / 6.0
+			wedge.append(Vector2(cos(a) * 54.0, -84.0 + sin(a) * 32.0))
+		_fill(wedge, _g(Color("#fffaf0")))
+
+
+func _d_reeds() -> void:
+	var g := _grass().darkened(0.1)
+	var brown := Color("#8a5a36")
+	_poly(PackedVector2Array([Vector2(-22, 0), Vector2(-30, -30), Vector2(-12, 0)]), g)
+	_poly(PackedVector2Array([Vector2(12, 0), Vector2(30, -34), Vector2(22, 0)]), g)
+	for i in 5:
+		var x := -16.0 + float(i) * 8.0
+		var top := -46.0 - float((i * 13) % 22)
+		var sway := sin(clock * 1.6 + float(i)) * 3.0
+		_line(Vector2(x, 0), Vector2(x + sway, top), g, 3.0)
+		if i % 2 == 1:
+			_cap(Vector2(x + sway, top + 3.0), Vector2(x + sway, top + 17.0), 4.0, brown)
+
+
+func _d_boat(tint: int) -> void:
+	var cols: Array[Color] = [Color("#ff5d6c"), Color("#3d8bff"), Color("#ffb21f"), Color("#3cb44a"), Color("#8e6bd8")]
+	var c := cols[tint % cols.size()]
+	if not ink and _season() != "snow":
+		_oval(Vector2(0, 2), 58.0, 7.0, Color(1, 1, 1, 0.35))
+	_line(Vector2(0, -14), Vector2(0, -100), Color("#9b6a43"), 4.0)
+	_poly(PackedVector2Array([Vector2(5, -96), Vector2(5, -22), Vector2(48, -24)]), Color("#fffaf0"))
+	_poly(PackedVector2Array([Vector2(-5, -82), Vector2(-5, -22), Vector2(-32, -22)]), c.lightened(0.45))
+	_poly(PackedVector2Array([Vector2(0, -100), Vector2(0, -112), Vector2(16, -106)]), Color("#ff4d5a"))
+	_poly(PackedVector2Array([Vector2(-50, -18), Vector2(50, -18), Vector2(36, 2), Vector2(-36, 2)]), c)
+	if ink:
+		return
+	draw_line(Vector2(-46, -12), Vector2(46, -12), _g(Color("#fffaf0")), 3.0)
+	for px: float in [-18.0, 0.0, 18.0]:
+		_dot(Vector2(px, -5), 3.0, _g(Color("#fffaf0")))
+
+
+func _d_duckling() -> void:
+	if not ink and _season() != "snow":
+		_oval(Vector2(0, 0), 28.0, 5.0, Color(1, 1, 1, 0.35))
+	_poly(PackedVector2Array([Vector2(-14, -14), Vector2(-26, -24), Vector2(-20, -6)]), Color("#ffd23f"))
+	_ell(Vector2(0, -10), 18.0, 11.0, Color("#ffe14a"))
+	_c(Vector2(12, -26), 10.0, Color("#ffe14a"))
+	_poly(PackedVector2Array([Vector2(19, -28), Vector2(31, -25), Vector2(19, -21)]), Color("#ff9f1c"))
+	if ink:
+		return
+	_dot(Vector2(14, -29), 2.3, EYE)
+	_dot(Vector2(13.3, -29.8), 0.9, Color.WHITE)
+	_oval(Vector2(-3, -11), 9.0, 5.0, _g(Color("#ffd23f")))
+	_dot(Vector2(9, -23), 2.6, Color(1, 0.5, 0.5, 0.4))
+
+
+func _d_buoy() -> void:
+	if not ink and _season() != "snow":
+		_oval(Vector2(0, 0), 22.0, 4.0, Color(1, 1, 1, 0.35))
+	_line(Vector2(0, -30), Vector2(0, -50), Color("#5b5f73"), 3.0)
+	_ell(Vector2(0, -16), 15.0, 17.0, Color("#ff4d5a"))
+	_rect(Rect2(-15, -20, 30, 8), Color("#fffaf0"))
+	_c(Vector2(0, -52), 4.5, Color("#ffd23f"))
+	if ink:
+		return
+	if night > 0.1:
+		var on := 0.5 + 0.5 * sin(clock * 4.0)
+		_dot(Vector2(0, -52), 4.5, Color("#fff2a0"))
+		_dot(Vector2(0, -52), 16.0, Color(1, 0.85, 0.4, 0.4 * night * on))
+
+
+func _d_lighthouse(winter: bool) -> void:
+	_ell(Vector2(0, -6), 74.0, 18.0, Color("#98a1b4"))
+	_poly(PackedVector2Array([Vector2(-28, -14), Vector2(28, -14), Vector2(18, -224), Vector2(-18, -224)]), Color("#fffaf0"))
+	if not ink:
+		for band in 3:
+			var y0 := -50.0 - float(band) * 62.0
+			var y1 := y0 - 30.0
+			var h0 := 28.0 - 10.0 * (-14.0 - y0) / 210.0
+			var h1 := 28.0 - 10.0 * (-14.0 - y1) / 210.0
+			_fill(PackedVector2Array([Vector2(-h0, y0), Vector2(h0, y0), Vector2(h1, y1), Vector2(-h1, y1)]), _g(Color("#ff4d5a")))
+		_fill(_rrect_pts(Rect2(-8, -40, 16, 26), 6.0), _g(Color("#6e4630")))
+	_rect(Rect2(-28, -232, 56, 9), Color("#5b5f73"))
+	_win(Rect2(-14, -258, 28, 27), 4.0, -1)
+	_poly(PackedVector2Array([Vector2(-22, -257), Vector2(22, -257), Vector2(0, -284)]), Color("#ff4d5a"))
+	_c(Vector2(0, -286), 4.0, Color("#5b5f73"))
+	if ink:
+		return
+	if winter:
+		_oval(Vector2(-10, -14), 50.0, 8.0, _g(Color("#fbfdff")))
+	if night > 0.05:
+		var o := Vector2(0, -245)
+		var ang := clock * 1.3
+		var dir := Vector2(cos(ang), sin(ang) * 0.12)
+		var tipc := o + dir * 640.0
+		var beam := Color(1, 0.95, 0.6, 0.45 * night)
+		var clear := Color(1, 0.95, 0.6, 0.0)
+		draw_polygon(PackedVector2Array([o, tipc + Vector2(0, -60), tipc + Vector2(0, 60)]), PackedColorArray([beam, clear, clear]))
+		_dot(o, 34.0, Color(1, 0.9, 0.5, 0.3 * night))
+
+
+func _d_well(winter: bool) -> void:
+	_line(Vector2(-26, -20), Vector2(-26, -74), Color("#8a5a36"), 5.0)
+	_line(Vector2(26, -20), Vector2(26, -74), Color("#8a5a36"), 5.0)
+	_poly(PackedVector2Array([Vector2(-40, -68), Vector2(40, -68), Vector2(0, -100)]), Color("#d9543f"))
+	_line(Vector2(0, -70), Vector2(0, -48), Color("#c9a77a"), 2.0)
+	_rrect(Rect2(-7, -50, 14, 12), 3.0, Color("#4a90e2"))
+	_rrect(Rect2(-32, -32, 64, 32), 7.0, Color("#b4bcc8"))
+	_ell(Vector2(0, -32), 32.0, 7.0, Color("#9aa4b4"))
+	if ink:
+		return
+	var mortar := _g(Color("#98a2b2"))
+	draw_line(Vector2(-30, -16), Vector2(30, -16), mortar, 2.0)
+	for sx: float in [-16.0, 0.0, 16.0]:
+		draw_line(Vector2(sx, -24), Vector2(sx, -16), mortar, 2.0)
+		draw_line(Vector2(sx + 8.0, -16), Vector2(sx + 8.0, -4), mortar, 2.0)
+	_oval(Vector2(0, -32), 24.0, 4.0, _g(Color("#4a6fa8")))
+	if winter:
+		_fill(PackedVector2Array([Vector2(-30, -74), Vector2(30, -74), Vector2(0, -97)]), _g(Color("#fbfdff")))
+
+
+func _d_windmill(ph: float, winter: bool) -> void:
+	_poly(PackedVector2Array([Vector2(-32, 0), Vector2(32, 0), Vector2(19, -150), Vector2(-19, -150)]), Color("#fff1d6"))
+	_poly(PackedVector2Array([Vector2(-26, -146), Vector2(26, -146), Vector2(0, -184)]), Color("#d9543f"))
+	_rrect(Rect2(-11, -36, 22, 36), 9.0, Color("#b67a4f"))
+	_win(Rect2(-9, -104, 18, 18), 4.0, 11)
+	var c := Vector2(0, -152)
+	var rot := clock * 1.1 + ph
+	for i in 4:
+		var a := rot + float(i) * PI * 0.5
+		var dir := Vector2(cos(a), sin(a))
+		var perp := dir.orthogonal()
+		_poly(PackedVector2Array([c + dir * 16.0, c + dir * 100.0, c + dir * 100.0 + perp * 22.0, c + dir * 16.0 + perp * 14.0]), Color("#fffaf0"))
+		_line(c, c + dir * 102.0, Color("#9b6a43"), 4.0)
+	_c(c, 8.0, Color("#9b6a43"))
+	if ink:
+		return
+	if winter:
+		_fill(PackedVector2Array([Vector2(-16, -160), Vector2(16, -160), Vector2(0, -182)]), _g(Color("#fbfdff")))
+
+
+func _d_barn(tint: int, winter: bool) -> void:
+	_poly(PackedVector2Array([
+		Vector2(-60, 0), Vector2(60, 0), Vector2(60, -70), Vector2(40, -104), Vector2(0, -120), Vector2(-40, -104), Vector2(-60, -70),
+	]), Color("#d9443a"))
+	_poly(PackedVector2Array([
+		Vector2(-68, -66), Vector2(-44, -108), Vector2(0, -128), Vector2(44, -108), Vector2(68, -66),
+		Vector2(58, -64), Vector2(38, -98), Vector2(0, -114), Vector2(-38, -98), Vector2(-58, -64),
+	]), Color("#6d3b3a"))
+	_rect(Rect2(-24, -58, 48, 58), Color("#fff4e6"))
+	_rect(Rect2(-19, -53, 38, 53), Color("#c63a32"))
+	_win(Rect2(-11, -96, 22, 18), 3.0, tint * 5 + 4)
+	if ink:
+		return
+	var trim := _g(Color("#fff4e6"))
+	draw_line(Vector2(-19, -53), Vector2(19, 0), trim, 4.0)
+	draw_line(Vector2(19, -53), Vector2(-19, 0), trim, 4.0)
+	for px: float in [-46.0, -34.0, 34.0, 46.0]:
+		draw_line(Vector2(px, -60), Vector2(px, -4), _g(Color("#c23a30")), 2.0)
+	if winter:
+		_fill(PackedVector2Array([Vector2(-42, -106), Vector2(0, -126), Vector2(42, -106), Vector2(0, -116)]), _g(Color("#fbfdff")))
+
+
+func _d_silo(winter: bool) -> void:
+	_c(Vector2(0, -130), 22.0, Color("#8fa0b8"))
+	_rect(Rect2(-22, -130, 44, 130), Color("#d3d9e2"))
+	if ink:
+		return
+	for i in 5:
+		var y := -20.0 - float(i) * 24.0
+		draw_line(Vector2(-22, y), Vector2(22, y), _g(Color("#b4bcc8")), 2.0)
+	draw_line(Vector2(12, -4), Vector2(12, -126), _g(Color("#8f98a8")), 2.0)
+	draw_rect(Rect2(-16, -128, 6, 124), Color(1, 1, 1, 0.3))
+	if winter:
+		_snowtop(Vector2(0, -130), 22.0)
+
+
+func _d_haystack(winter: bool) -> void:
+	var dome := PackedVector2Array()
+	for i in 13:
+		var a := PI + float(i) / 12.0 * PI
+		dome.append(Vector2(cos(a) * 36.0, sin(a) * 58.0))
+	_poly(dome, Color("#f2c14e"))
+	_line(Vector2(0, -54), Vector2(0, -70), Color("#9b6a43"), 3.0)
+	if ink:
+		return
+	var straw := _g(Color("#d9a43a"))
+	for sx: float in [-22.0, -8.0, 8.0, 22.0]:
+		draw_line(Vector2(sx, -4), Vector2(sx * 0.6, -36.0 + absf(sx) * 0.5), straw, 2.0)
+	if winter:
+		_oval(Vector2(0, -42), 22.0, 13.0, _g(Color("#fbfdff")))
+
+
+func _d_haybale(tint: int, winter: bool) -> void:
+	var n := 1 + tint % 2
+	for i in n:
+		var cx := (-20.0 + 40.0 * float(i)) if n > 1 else 0.0
+		_rrect(Rect2(cx - 28, -52, 46, 52), 14.0, Color("#e2b046"))
+		_c(Vector2(cx + 14, -26), 26.0, Color("#f2cc62"))
+	if ink:
+		return
+	for i in n:
+		var cx := (-20.0 + 40.0 * float(i)) if n > 1 else 0.0
+		var spiral := _g(Color("#d29f36"))
+		draw_arc(Vector2(cx + 14, -26), 7.0, 0.0, TAU, 12, spiral, 2.5)
+		draw_arc(Vector2(cx + 14, -26), 15.0, 0.6, TAU - 0.4, 14, spiral, 2.5)
+		if winter:
+			_oval(Vector2(cx - 2, -50), 26.0, 6.0, _g(Color("#fbfdff")))
+
+
+func _d_hen(ph: float) -> void:
+	var peck := maxf(0.0, sin(clock * 3.0 + ph)) * 7.0
+	_line(Vector2(-3, -6), Vector2(-3, 0), Color("#ff9f1c"), 2.5)
+	_line(Vector2(4, -6), Vector2(4, 0), Color("#ff9f1c"), 2.5)
+	_poly(PackedVector2Array([Vector2(-10, -20), Vector2(-24, -36), Vector2(-20, -12)]), Color("#fffaf3"))
+	_ell(Vector2(0, -15), 16.0, 11.0, Color("#fffaf3"))
+	var hp := Vector2(13, -29 + peck)
+	_c(hp + Vector2(0, -9), 4.5, Color("#ff4d5a"))
+	_c(hp, 8.0, Color("#fffaf3"))
+	_poly(PackedVector2Array([hp + Vector2(6, -2), hp + Vector2(14, 1), hp + Vector2(6, 3)]), Color("#ff9f1c"))
+	if ink:
+		return
+	_dot(hp + Vector2(2, -2), 1.8, EYE)
+	_dot(hp + Vector2(5, 5), 2.4, _g(Color("#ff4d5a")))
+	_oval(Vector2(-3, -14), 8.0, 5.0, _g(Color("#efe6da")))
+
+
+func _d_sunflowers(tint: int) -> void:
+	var se := _season()
+	var stem := Color("#9a8a6a") if se == "snow" else Color("#4f9a3c")
+	for i in 3:
+		var x := -34.0 + 34.0 * float(i)
+		var top := -92.0 - float((tint + i * 2) % 3) * 12.0
+		var hc := Vector2(x + sin(clock * 1.2 + float(i + tint)) * 2.0, top)
+		_line(Vector2(x, 0), hc, stem, 4.0)
+		_ell(Vector2(x - 9, top + 50), 10.0, 4.5, stem)
+		_ell(Vector2(x + 9, top + 34), 10.0, 4.5, stem)
+		if se == "snow":
+			_c(hc, 9.0, Color("#7a5a3a"))
+		else:
+			var petal := Color("#ffd23f")
+			if se == "leaves":
+				petal = Color("#f0a030")
+			elif se == "petals":
+				petal = Color("#ffe57a")
+			for j in 9:
+				var a := float(j) * TAU / 9.0 + float(i)
+				_c(hc + Vector2(cos(a), sin(a)) * 14.0, 8.0, petal)
+			_c(hc, 11.0, Color("#8a5a2b"))
+	if ink:
+		return
+	for i in 3:
+		var x := -34.0 + 34.0 * float(i)
+		var top := -92.0 - float((tint + i * 2) % 3) * 12.0
+		var hc := Vector2(x + sin(clock * 1.2 + float(i + tint)) * 2.0, top)
+		if se == "snow":
+			_snowtop(hc, 9.0)
+		else:
+			_dot(hc + Vector2(-4, -2), 1.8, EYE)
+			_dot(hc + Vector2(4, -2), 1.8, EYE)
+			draw_arc(hc + Vector2(0, 1), 4.0, 0.4, PI - 0.4, 8, EYE, 1.8)
+
+
+func _d_wheat(tint: int) -> void:
+	var se := _season()
+	var col := Color("#f2c94c")
+	match se:
+		"leaves":
+			col = Color("#d9a443")
+		"petals":
+			col = Color("#9ed36a")
+		"snow":
+			col = Color("#e8dcc0")
+	for i in 7:
+		var x := -30.0 + float(i) * 10.0
+		var hgt := 38.0 + float((i * 7 + tint) % 4) * 7.0
+		var sway := sin(clock * 2.0 + float(i) * 0.7) * 3.0
+		_line(Vector2(x, 0), Vector2(x + sway, -hgt), col.darkened(0.12), 3.5)
+		_ell(Vector2(x + sway, -hgt - 7.0), 5.0, 10.0, col)
+	if ink:
+		return
+	if se == "snow":
+		for i in 7:
+			var x := -30.0 + float(i) * 10.0
+			var hgt := 38.0 + float((i * 7 + tint) % 4) * 7.0
+			_dot(Vector2(x + sin(clock * 2.0 + float(i) * 0.7) * 3.0, -hgt - 11.0), 3.0, _g(Color.WHITE))
+
+
+func _d_pumpkin(tint: int) -> void:
+	_ell(Vector2(-12, -14), 12.0, 14.0, Color("#f08a24"))
+	_ell(Vector2(12, -14), 12.0, 14.0, Color("#f08a24"))
+	_ell(Vector2(0, -15), 13.0, 15.0, Color("#ff9f3a"))
+	_line(Vector2(0, -28), Vector2(3, -36), Color("#5a8a3a"), 4.0)
+	if tint % 4 == 0:
+		_ell(Vector2(30, -9), 9.0, 9.0, Color("#ff9f3a"))
+	if ink:
+		return
+	_dot(Vector2(-5, -17), 2.0, EYE)
+	_dot(Vector2(5, -17), 2.0, EYE)
+	draw_arc(Vector2(0, -13), 4.5, 0.4, PI - 0.4, 8, EYE, 2.0)
+	_dot(Vector2(-9, -11), 2.6, Color(1, 0.4, 0.4, 0.4))
+	_dot(Vector2(9, -11), 2.6, Color(1, 0.4, 0.4, 0.4))
+
+
+func _d_scarecrow(tint: int) -> void:
+	var shirt := Color("#e84a5f") if tint % 2 == 0 else Color("#4a90e2")
+	_line(Vector2(0, 0), Vector2(0, -96), Color("#8a5a36"), 5.0)
+	_line(Vector2(-40, -66), Vector2(40, -66), Color("#8a5a36"), 5.0)
+	_poly(PackedVector2Array([Vector2(-34, -72), Vector2(34, -72), Vector2(22, -30), Vector2(-22, -30)]), shirt)
+	_c(Vector2(0, -88), 14.0, Color("#f2d39b"))
+	_ell(Vector2(0, -98), 26.0, 5.0, Color("#e0b24a"))
+	_poly(PackedVector2Array([Vector2(-13, -100), Vector2(13, -100), Vector2(9, -118), Vector2(-9, -118)]), Color("#e0b24a"))
+	_ell(Vector2(32, -74), 8.0, 6.0, Color("#3b3548"))
+	_c(Vector2(38, -79), 4.5, Color("#3b3548"))
+	if ink:
+		return
+	_dot(Vector2(-5, -89), 1.9, EYE)
+	_dot(Vector2(5, -89), 1.9, EYE)
+	draw_arc(Vector2(0, -86), 6.0, 0.4, PI - 0.4, 8, EYE, 2.0)
+	_dot(Vector2(-8, -84), 2.5, Color(1, 0.45, 0.5, 0.45))
+	_dot(Vector2(8, -84), 2.5, Color(1, 0.45, 0.5, 0.45))
+	draw_rect(Rect2(6, -60, 10, 10), _g(Color("#ffd23f")))
+	var straw := _g(Color("#e0b24a"))
+	draw_line(Vector2(-34, -70), Vector2(-44, -60), straw, 3.0)
+	draw_line(Vector2(-34, -66), Vector2(-46, -66), straw, 3.0)
+	draw_line(Vector2(22, -32), Vector2(16, -22), straw, 3.0)
+	_fill(PackedVector2Array([Vector2(42, -81), Vector2(49, -78), Vector2(42, -76)]), _g(Color("#ff9f1c")))
+	_dot(Vector2(39, -80), 1.2, Color.WHITE)
+
+
+func _d_cow(ph: float) -> void:
+	var munch := maxf(0.0, sin(clock * 1.2 + ph)) * 8.0
+	for lx: float in [-26.0, -14.0, 12.0, 22.0]:
+		_rrect(Rect2(lx - 4.0, -22, 8, 22), 3.0, Color("#fffaf3"))
+	_rrect(Rect2(-36, -48, 66, 32), 15.0, Color("#fffaf3"))
+	_line(Vector2(-34, -40), Vector2(-42, -22), Color("#fffaf3"), 3.0)
+	var hp := Vector2(36, -44 + munch)
+	_ell(hp + Vector2(-12, -10), 6.0, 4.0, Color("#fffaf3"))
+	_poly(PackedVector2Array([hp + Vector2(-6, -12), hp + Vector2(-4, -24), hp + Vector2(0, -12)]), Color("#f4e3c0"))
+	_poly(PackedVector2Array([hp + Vector2(4, -12), hp + Vector2(8, -24), hp + Vector2(10, -12)]), Color("#f4e3c0"))
+	_rrect(Rect2(hp.x - 12, hp.y - 14, 24, 26), 10.0, Color("#fffaf3"))
+	_ell(hp + Vector2(2, 8), 13.0, 8.0, Color("#ffc2c7"))
+	if ink:
+		return
+	var spot := _g(Color("#3b3548"))
+	_oval(Vector2(-14, -36), 10.0, 7.0, spot)
+	_oval(Vector2(10, -28), 7.0, 5.0, spot)
+	_oval(Vector2(-27, -26), 5.0, 4.0, spot)
+	_dot(Vector2(-42, -21), 3.5, spot)
+	for lx: float in [-26.0, -14.0, 12.0, 22.0]:
+		draw_rect(Rect2(lx - 4.0, -5, 8, 5), _g(Color("#7a6a7e")))
+	_dot(hp + Vector2(-5, -3), 2.2, EYE)
+	_dot(hp + Vector2(5, -3), 2.2, EYE)
+	_dot(hp + Vector2(-3, 8), 1.6, _g(Color("#c9707a")))
+	_dot(hp + Vector2(6, 8), 1.6, _g(Color("#c9707a")))
+
+
+func _d_sheep(ph: float) -> void:
+	var munch := maxf(0.0, sin(clock * 1.4 + ph)) * 6.0
+	for lx: float in [-18.0, -8.0, 8.0, 16.0]:
+		_line(Vector2(lx, -14), Vector2(lx, 0), Color("#4a4058"), 4.0)
+	var wool := Color("#fbf8f2")
+	for q: Vector3 in [Vector3(-18, -26, 13), Vector3(-4, -32, 15), Vector3(12, -28, 13), Vector3(0, -20, 14), Vector3(-14, -18, 11), Vector3(14, -18, 11)]:
+		_c(Vector2(q.x, q.y), q.z, wool)
+	var hp := Vector2(28, -28 + munch)
+	_ell(hp + Vector2(-8, -6), 6.0, 3.5, Color("#4a4058"))
+	_ell(hp, 9.0, 11.0, Color("#4a4058"))
+	_c(hp + Vector2(-2, -10), 7.0, wool)
+	if ink:
+		return
+	_dot(hp + Vector2(-3, -1), 2.0, Color.WHITE)
+	_dot(hp + Vector2(4, -1), 2.0, Color.WHITE)
+	_dot(hp + Vector2(-3, -0.5), 1.0, EYE)
+	_dot(hp + Vector2(4, -0.5), 1.0, EYE)
+	_dot(Vector2(-8, -36), 4.0, Color(1, 1, 1, 0.6))
+
+
+func _d_building(tint: int, winter: bool) -> void:
+	var walls: Array[Color] = [
+		Color("#ff9aa2"), Color("#ffd166"), Color("#8fd3ff"), Color("#b5e48c"),
+		Color("#c9a7ff"), Color("#ffb47a"), Color("#fff1d6"), Color("#9ee6d0"),
+	]
+	var roofs: Array[Color] = [Color("#e84a5f"), Color("#4a6fe2"), Color("#ff8a3d"), Color("#8e6bd8"), Color("#3cb4a0")]
+	var floors := 1 + tint % 3
+	var bw := 128.0 + float(tint % 2) * 30.0
+	var top := -50.0 - float(floors) * 46.0
+	var wall := walls[tint % walls.size()]
+	var roof := roofs[posmod(tint * 3 + 1, roofs.size())]
+	var x0 := -bw * 0.5
+	var pitched := posmod(tint, 4) < 2
+	_rect(Rect2(x0, top, bw, -top), wall)
+	if pitched:
+		_poly(PackedVector2Array([Vector2(x0 - 8, top + 2), Vector2(-x0 + 8, top + 2), Vector2(0, top - 44)]), roof)
+	else:
+		_rect(Rect2(x0 - 6, top - 12, bw + 12, 14), roof)
+	_rrect(Rect2(-12, -40, 24, 40), 5.0, Color("#7a5236"))
+	_win(Rect2(x0 + 12, -34, bw * 0.5 - 30, 24), 4.0, tint * 17 + 5)
+	_win(Rect2(18, -34, bw * 0.5 - 30, 24), 4.0, tint * 17 + 6)
+	_poly(PackedVector2Array([Vector2(x0 + 4, -48), Vector2(-x0 - 4, -48), Vector2(-x0, -38), Vector2(x0, -38)]), roof.lightened(0.15))
+	var cw := (bw - 28.0) / 3.0
+	for f in floors:
+		var y := -50.0 - float(f + 1) * 46.0 + 12.0
+		for j in 3:
+			var wx := x0 + 14.0 + float(j) * cw + (cw - 22.0) * 0.5
+			_win(Rect2(wx, y, 22.0, 26.0), 4.0, tint * 31 + f * 7 + j)
+	if ink:
+		return
+	var n := 8
+	var seg := (bw - 8.0) / float(n)
+	for i in n:
+		if i % 2 == 0:
+			var sx := x0 + 4.0 + float(i) * seg
+			_fill(PackedVector2Array([Vector2(sx, -48), Vector2(sx + seg, -48), Vector2(sx + seg, -38), Vector2(sx, -38)]), _g(Color("#fffaf0")))
+	_dot(Vector2(6, -20), 2.0, _g(Color("#ffd23f")))
+	if winter:
+		if pitched:
+			_fill(PackedVector2Array([Vector2(x0 * 0.55, top - 18), Vector2(-x0 * 0.55, top - 18), Vector2(0, top - 42)]), _g(Color("#fbfdff")))
+		else:
+			draw_rect(Rect2(x0 - 6, top - 16, bw + 12, 6), _g(Color("#fbfdff")))
+
+
+func _d_lamp(style: int) -> void:
+	var on := smoothstep(0.15, 0.5, night)
+	var head := Vector2(34, -150)
+	if not ink and on > 0.01:
+		_oval(Vector2(34, 0), 96.0, 26.0, Color(1, 0.85, 0.45, 0.2 * on))
+		_oval(Vector2(34, 0), 58.0, 15.0, Color(1, 0.9, 0.55, 0.22 * on))
+	var pole := Color("#3f5a66") if style == 0 else Color("#8a5a36")
+	_rrect(Rect2(-8, -16, 16, 16), 4.0, pole)
+	_rect(Rect2(-3.5, -150, 7, 140), pole)
+	_arc(Vector2(17, -150), 17.0, PI, TAU, pole, 5.0)
+	_poly(PackedVector2Array([head + Vector2(-12, 4), head + Vector2(12, 4), head + Vector2(7, -6), head + Vector2(-7, -6)]), pole)
+	_c(head + Vector2(0, 9), 7.0, Color("#fff4c0"))
+	if ink:
+		return
+	if on > 0.01:
+		_dot(head + Vector2(0, 9), 7.0, Color("#fff4b0").lerp(Color("#ffe27a"), 0.3))
+		_dot(head + Vector2(0, 12), 46.0, Color(1, 0.88, 0.45, 0.16 * on))
+		_dot(head + Vector2(0, 10), 24.0, Color(1, 0.92, 0.6, 0.3 * on))
+
+
+func _d_bench(winter: bool) -> void:
+	var wood := Color("#c98a4b")
+	var iron := Color("#4a4058")
+	_line(Vector2(-24, 0), Vector2(-24, -18), iron, 4.0)
+	_line(Vector2(24, 0), Vector2(24, -18), iron, 4.0)
+	_line(Vector2(-26, -18), Vector2(-26, -42), iron, 3.0)
+	_line(Vector2(26, -18), Vector2(26, -42), iron, 3.0)
+	_rrect(Rect2(-32, -42, 64, 8), 3.0, wood)
+	_rrect(Rect2(-32, -23, 64, 7), 3.0, wood)
+	if ink:
+		return
+	if winter:
+		draw_rect(Rect2(-30, -26, 60, 3), _g(Color("#fbfdff")))
+		draw_rect(Rect2(-30, -45, 60, 3), _g(Color("#fbfdff")))
+
+
+func _d_hydrant() -> void:
+	_rrect(Rect2(-10, -30, 20, 30), 5.0, Color("#ff4d5a"))
+	_c(Vector2(0, -30), 10.0, Color("#ff4d5a"))
+	_rect(Rect2(-15, -24, 30, 7), Color("#e23b3b"))
+	_rect(Rect2(-12, -4, 24, 4), Color("#e23b3b"))
+	if ink:
+		return
+	_dot(Vector2(0, -40), 3.0, _g(Color("#e23b3b")))
+	_dot(Vector2(-4, -12), 1.6, EYE)
+	_dot(Vector2(4, -12), 1.6, EYE)
+	_dot(Vector2(-4, -33), 3.0, Color(1, 1, 1, 0.35))
+
+
+func _d_tree_pot(tint: int) -> void:
+	_rect(Rect2(-3.5, -62, 7, 50), Color("#9b6a43"))
+	_c(Vector2(0, -72), 22.0, _leaf(1))
+	_c(Vector2(-12, -60), 14.0, _leaf(0))
+	_c(Vector2(12, -62), 14.0, _leaf(2 if tint % 2 == 0 else 3))
+	_poly(PackedVector2Array([Vector2(-18, -18), Vector2(18, -18), Vector2(13, 0), Vector2(-13, 0)]), Color("#d9734a"))
+	if ink:
+		return
+	_dot(Vector2(-7, -82), 5.0, Color(1, 1, 1, 0.3))
+	if _season() == "snow":
+		_snowtop(Vector2(0, -72), 22.0)
+
+
+func _d_marker() -> void:
+	_rrect(Rect2(-4, -38, 8, 38), 3.0, Color("#fffaf0"))
+	_rect(Rect2(-4, -32, 8, 7), Color("#3b3548"))
+	if ink:
+		return
+	draw_rect(Rect2(-3, -31, 6, 5), Color("#ff6a3d") if night < 0.2 else Color("#ffb03a"))
+	if night > 0.2:
+		_dot(Vector2(0, -28.5), 7.0, Color(1, 0.6, 0.2, 0.4 * night))
+
+
+func _d_pole() -> void:
+	_rect(Rect2(-4, -170, 8, 170), Color("#8a5a36"))
+	_rect(Rect2(-26, -160, 52, 6), Color("#8a5a36"))
+	_c(Vector2(-22, -163), 3.0, Color("#e9eef5"))
+	_c(Vector2(22, -163), 3.0, Color("#e9eef5"))
+
+
+func _d_drift(tint: int) -> void:
+	_ell(Vector2(0, -8), 30.0, 12.0, Color("#fbfdff"))
+	_ell(Vector2(14, -12), 16.0, 10.0, Color("#ffffff"))
+	if ink:
+		return
+	_oval(Vector2(-6, -3), 22.0, 4.0, _g(Color("#dbe8f5")))
+	_sparkle(Vector2(-8, -16), 4.5 * (0.5 + 0.5 * sin(clock * 3.0 + float(tint))), Color(1, 1, 1, 0.9))
+
+
+func _arch_fill(cx: float, half: float, ytop: float, rise: float, col: Color) -> void:
+	var pts := PackedVector2Array([Vector2(cx - half, ytop)])
+	for j in 13:
+		var a := PI - float(j) / 12.0 * PI
+		pts.append(Vector2(cx + cos(a) * half, ytop + rise - sin(a) * (rise - 8.0)))
+	pts.append(Vector2(cx + half, ytop))
+	_poly(pts, col)
+
+
+## A stone viaduct across the road (origin = road centre on the ground), with a little train on top.
+func _d_viaduct(winter: bool) -> void:
+	var stone := Color("#d6c2a6")
+	var dark := Color("#b29c80")
+	var deck := -420.0
+	var piers: Array[float] = [470.0, 990.0, 1510.0, 2030.0, 2550.0, 3070.0]
+	for sx: float in [-1.0, 1.0]:
+		for px in piers:
+			_rect(Rect2(px * sx - 50.0, deck + 40.0, 100.0, -deck - 40.0), stone)
+	_arch_fill(0.0, 420.0, deck + 40.0, 120.0, stone)
+	for sx: float in [-1.0, 1.0]:
+		for i in piers.size() - 1:
+			_arch_fill((piers[i] + piers[i + 1]) * 0.5 * sx, (piers[i + 1] - piers[i]) * 0.5 - 50.0, deck + 40.0, 100.0, stone)
+	_rect(Rect2(-3400, deck - 6, 6800, 50), stone)
+	_rect(Rect2(-3400, deck - 18, 6800, 12), dark)
+	# The train: a happy engine and three wagons.
+	var tx := fposmod(clock * 320.0, 7600.0) - 3800.0
+	var cols: Array[Color] = [Color("#ff4d5a"), Color("#ffd23f"), Color("#3d8bff"), Color("#3cb44a")]
+	for car in 4:
+		var cx := tx - float(car) * 160.0
+		if absf(cx) > 3300.0:
+			continue
+		var base := deck - 18.0
+		_c(Vector2(cx - 42, base - 6), 13.0, TIRE)
+		_c(Vector2(cx + 42, base - 6), 13.0, TIRE)
+		if car == 0:
+			_rect(Rect2(cx + 26, base - 112, 18, 30), Color("#3b3548"))
+			_rrect(Rect2(cx - 68, base - 96, 64, 80), 10.0, cols[0])
+			_rrect(Rect2(cx - 6, base - 66, 74, 50), 14.0, cols[0])
+			_win(Rect2(cx - 58, base - 86, 42, 30), 6.0, -1)
+		else:
+			_rrect(Rect2(cx - 66, base - 72, 132, 56), 12.0, cols[car])
+			_win(Rect2(cx - 52, base - 62, 40, 26), 6.0, -1)
+			_win(Rect2(cx + 12, base - 62, 40, 26), 6.0, -1)
+	if ink:
+		return
+	var mortar := _g(dark)
+	var x := -3200.0
+	while x < 3200.0:
+		draw_line(Vector2(x, deck - 4), Vector2(x, deck + 42), mortar, 3.0)
+		x += 160.0
+	for px in piers:
+		for sx: float in [-1.0, 1.0]:
+			for j in 4:
+				var y := deck + 120.0 + float(j) * 70.0
+				draw_line(Vector2(px * sx - 50.0, y), Vector2(px * sx + 50.0, y), mortar, 3.0)
+	if winter:
+		draw_rect(Rect2(-3400, deck - 26, 6800, 9), _g(Color("#fbfdff")))
+	if absf(tx) < 3300.0:
+		_dot(Vector2(tx + 66, deck - 58), 4.0, _g(Color("#fff4b0")))
+		_dot(Vector2(tx + 28, deck - 64), 4.0, EYE)
+		_dot(Vector2(tx + 48, deck - 64), 4.0, EYE)
+		draw_arc(Vector2(tx + 38, deck - 54), 8.0, 0.4, PI - 0.4, 8, EYE, 3.0)
+		for i in 4:
+			var t := fmod(clock * 1.2 + float(i) * 0.25, 1.0)
+			_dot(Vector2(tx + 35.0 - t * 90.0, deck - 140.0 - t * 50.0), 10.0 + t * 16.0, Color(1, 1, 1, 0.7 * (1.0 - t)))
+
+
+## Festive flags across the street (origin = road centre on the ground).
+func _d_bunting() -> void:
+	var hw := 480.0
+	var top := -330.0
+	var pole := Color("#f4f1ea")
+	_line(Vector2(-hw, 0), Vector2(-hw, top - 10.0), pole, 9.0)
+	_line(Vector2(hw, 0), Vector2(hw, top - 10.0), pole, 9.0)
+	_c(Vector2(-hw, top - 14.0), 9.0, Color("#ff4d5a"))
+	_c(Vector2(hw, top - 14.0), 9.0, Color("#ff4d5a"))
+	var cols: Array[Color] = [
+		Color("#ff4d5a"), Color("#ffd23f"), Color("#3d8bff"), Color("#3cb44a"), Color("#c084fc"), Color("#ff9f1c"),
+	]
+	var n := 17
+	var pts := PackedVector2Array()
+	for i in n + 1:
+		var u := float(i) / float(n)
+		pts.append(Vector2(lerpf(-hw, hw, u), top + 70.0 * (1.0 - pow(2.0 * u - 1.0, 2.0))))
+	if ink:
+		draw_polyline(pts, INK, 3.0 + ink_w * 2.0)
+	else:
+		draw_polyline(pts, _g(Color("#5b5f73")), 3.0)
+	for i in n:
+		var a := pts[i]
+		var z := pts[i + 1]
+		var m := (a + z) * 0.5 + Vector2(sin(clock * 3.0 + float(i)) * 3.0, 34.0)
+		if ink:
+			_fill(PackedVector2Array([a + Vector2(-ink_w, -ink_w), z + Vector2(ink_w, -ink_w), m + Vector2(0, ink_w * 1.8)]), INK)
+		else:
+			_fill(PackedVector2Array([a, z, m]), _g(cols[i % cols.size()]))
+	if not ink and night > 0.1:
+		for i in range(1, n):
+			_dot(pts[i], 14.0, Color(1, 0.85, 0.45, 0.3 * night))
+			_dot(pts[i], 5.0, Color(1, 0.95, 0.65, night))

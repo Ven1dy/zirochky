@@ -1,0 +1,310 @@
+/**
+ * Everything standing in the world as baked sticker sprites, far to near:
+ *  - `decor` (colour-graded): roadside decor + rhythm posts, depth-sorted, fading into the haze.
+ *  - `items` (not graded): stars, rainbows and obstacles on the road, on top of the decor
+ *    (obstacles get a lighter night tint so they stay readable, stars glow at night).
+ * Sprites live in pooled slots reused every frame; slot i is always the i-th thing drawn.
+ */
+
+import { Container, Sprite, type Texture } from 'pixi.js';
+import { Biome, OB_SHADOW } from '../../config/biomes';
+import { FOG_FAR, FOG_NEAR, STAR_LIFT, STAR_R, VERGE, VIEW_DIST } from '../../config/constants';
+import { fromRgb, hsv } from '../../core/color';
+import { clamp, fposmod, lerp, smoothstep, TAU } from '../../core/math';
+import type { Race } from '../../gameplay/Race';
+import type { Obstacle, Pickup } from '../../gameplay/types';
+import type { Placed } from '../../world/types';
+import type { FrameCtx } from '../FrameCtx';
+import { discTexture, glowTexture, sparkleTexture } from '../softTextures';
+import type { Baked, TextureBank } from '../TextureBank';
+
+const SHADOW_COL = 0x211a38;
+const FOG_END = FOG_NEAR + (FOG_FAR - FOG_NEAR) * 0.93;
+
+export const fogAt = (dist: number): number => smoothstep(FOG_NEAR, FOG_FAR, dist);
+
+class Slot {
+  readonly root = new Container();
+  readonly shadow = new Sprite(discTexture());
+  readonly glow = new Sprite(glowTexture());
+  readonly body = new Sprite();
+  readonly part = new Sprite();
+  readonly spark = new Sprite(sparkleTexture());
+
+  constructor() {
+    this.shadow.anchor.set(0.5);
+    this.shadow.tint = SHADOW_COL;
+    this.glow.anchor.set(0.5);
+    this.glow.blendMode = 'add';
+    this.spark.anchor.set(0.5);
+    this.root.addChild(this.shadow, this.glow, this.body, this.part, this.spark);
+  }
+
+  reset(): void {
+    this.root.visible = true;
+    this.shadow.visible = this.glow.visible = this.part.visible = this.spark.visible = false;
+    this.body.visible = true;
+    this.body.rotation = 0;
+    this.body.alpha = 1;
+    this.body.tint = 0xffffff;
+  }
+
+  setBody(b: Baked, x: number, y: number, sx: number, sy: number): void {
+    this.body.texture = b.tex;
+    this.body.anchor.set(b.ax, b.ay);
+    this.body.position.set(x, y);
+    this.body.scale.set(sx, sy);
+  }
+
+  /** Same, but rotating around a point `cy` units above the ground origin. */
+  setBodyRot(b: Baked, x: number, y: number, sx: number, sy: number, cy: number, rot: number): void {
+    const t: Texture = b.tex;
+    this.body.texture = t;
+    this.body.anchor.set(b.ax, b.ay - cy / Math.max(1, t.height));
+    this.body.position.set(x, y - cy * Math.abs(sy));
+    this.body.scale.set(sx, sy);
+    this.body.rotation = rot;
+  }
+
+  setShadow(x: number, y: number, rx: number, alpha: number): void {
+    if (rx < 0.5 || alpha <= 0.005) return;
+    this.shadow.visible = true;
+    this.shadow.position.set(x, y);
+    this.shadow.scale.set((rx * 2) / 128, (rx * 0.56) / 128);
+    this.shadow.alpha = alpha;
+  }
+}
+
+class Pool {
+  private readonly slots: Slot[] = [];
+  private used = 0;
+  constructor(private readonly host: Container) {}
+  begin(): void {
+    this.used = 0;
+  }
+  next(): Slot {
+    let s = this.slots[this.used];
+    if (!s) {
+      s = new Slot();
+      this.slots.push(s);
+      this.host.addChild(s.root);
+    }
+    this.used++;
+    s.reset();
+    return s;
+  }
+  end(): void {
+    for (let i = this.used; i < this.slots.length; i++) this.slots[i].root.visible = false;
+  }
+}
+
+/** Trees of a grove, back to front: [lateral shift, depth shift, scale]. */
+const GROVE: readonly [number, number, number][] = [[60, 90, 1.08], [-55, 45, 0.94], [10, 0, 1.0], [-15, -55, 0.82]];
+
+export class ObjectsLayer {
+  readonly decor = new Container();
+  readonly items = new Container();
+  private readonly decorPool = new Pool(this.decor);
+  private readonly itemPool = new Pool(this.items);
+  private readonly list: Placed[] = [];
+  private readonly groves = new WeakMap<Placed, Placed[]>();
+  private readonly order: (Pickup | Obstacle)[] = [];
+
+  constructor(private readonly bank: TextureBank) {}
+
+  update(f: FrameCtx, decor: readonly Placed[], race: Race | null): void {
+    this.drawDecor(f, decor);
+    this.drawItems(f, race);
+  }
+
+  // --- decor ------------------------------------------------------------------
+
+  private drawDecor(f: FrameCtx, decor: readonly Placed[]): void {
+    const v = f.view;
+    const list = this.list;
+    list.length = 0;
+    const consider = (d: Placed) => {
+      const dist = d.w - f.w;
+      if (dist < -250 || dist > FOG_END) return;
+      if (d.side !== 0) {
+        const sc = v.scaleAt(dist) * d.s;
+        const px = v.projX(v.sideX(d.side, d.off), dist);
+        const m = 420 * sc;
+        if (px < -m || px > v.w + m) return;
+      }
+      list.push(d);
+    };
+    for (const d of decor) {
+      if (d.kind === 'grove') for (const t of this.groveTrees(d)) consider(t);
+      else consider(d);
+    }
+    for (const d of f.posts) consider(d);
+    list.sort((a, b) => b.w - a.w);
+
+    const world = f.world;
+    const night = world.night > 0.5;
+    const winter = world.winter;
+    this.decorPool.begin();
+    for (const d of list) {
+      const kind = this.decorKind(d, winter, night, world.season);
+      if (!kind) continue;
+      const dist = d.w - f.w;
+      const fog = fogAt(dist);
+      if (fog > 0.985) continue;
+      const e = this.bank.entry(kind);
+      if (!e) continue;
+      const s = v.scaleAt(dist);
+      const x = v.projX(v.sideX(d.side, d.off), dist);
+      let y = v.projY(dist);
+      const sc = s * d.s;
+      if (d.side !== 0 && (x < -260 * sc || x > v.w + 260 * sc)) continue;
+      if (y - 700 * sc > v.h) continue;
+      const b = this.bank.get(kind, { tint: d.tint, night, frame: this.bank.frameAt(kind, f.clock, d.ph / TAU) });
+      if (!b) continue;
+      const slot = this.decorPool.next();
+      if (e.shadow) slot.setShadow(x, y + 2 * sc, e.shadow * sc, 0.16 * (1 - fog));
+      let fx = d.flip ? -sc : sc;
+      if (kind === 'lamp') fx = d.side < 0 ? sc : -sc;
+      let rot = 0;
+      if (e.anim === 'float' || e.anim === 'bob') {
+        y += Math.sin(f.clock * 1.7 + d.ph) * 2 * sc;
+        if (e.anim === 'float') rot = Math.sin(f.clock * 1.3 + d.ph) * 0.06;
+      } else if (e.anim === 'sway') rot = Math.sin(f.clock * 1.3 + d.ph) * 0.05;
+      slot.setBody(b, x, y, fx, sc);
+      slot.body.rotation = rot;
+      slot.body.alpha = 1 - fog;
+      const part = e.parts?.[0];
+      if (part) {
+        const pb = this.bank.get(part.key, { tint: d.tint, night });
+        if (pb) {
+          slot.part.visible = true;
+          slot.part.texture = pb.tex;
+          slot.part.anchor.set(pb.ax, pb.ay);
+          slot.part.position.set(x + part.x * fx, y + part.y * sc);
+          slot.part.scale.set(fx, sc);
+          slot.part.rotation = (part.spin ?? 0) * f.clock * Math.sign(fx) + d.ph;
+          slot.part.alpha = 1 - fog;
+        }
+      }
+    }
+    this.decorPool.end();
+  }
+
+  private groveTrees(d: Placed): Placed[] {
+    let trees = this.groves.get(d);
+    if (!trees) {
+      const mix = d.biome === Biome.Mount ? ['pine', 'pine', 'pine', 'tree'] : d.biome === Biome.Meadow ? ['tree', 'bush', 'tree', 'birch'] : ['pine', 'tree', 'pine', 'birch'];
+      trees = [];
+      GROVE.forEach(([lat, dep, sz], i) => {
+        if (i === 3 && d.tint % 2 === 1) return;
+        trees!.push({
+          kind: mix[(d.tint + i) % mix.length], w: d.w + dep, side: d.side, off: Math.max(VERGE + 50, d.off + lat),
+          s: d.s * sz, tint: d.tint + i, ph: d.ph + i, flip: (i + d.tint) % 2 === 0, biome: d.biome,
+        });
+      });
+      this.groves.set(d, trees);
+    }
+    return trees;
+  }
+
+  /** Seasonal / night swaps of decor kinds (Godot `_decor_fn`). '' = hidden. */
+  private decorKind(d: Placed, winter: boolean, night: boolean, season: string): string {
+    const k = d.kind;
+    if (winter) {
+      if (k === 'flowers' || k === 'flowerbed' || k === 'mushroom') return d.tint === 0 ? 'snowman' : 'drift';
+      if (k === 'umbrella') return d.tint % 2 === 0 ? 'snowman' : 'drift';
+      if (k === 'butterfly' || k === 'hedgehog') return '';
+    } else if (k === 'butterfly' && night) return '';
+    else if (k === 'wheat' && season === 'autumn' && d.tint % 2 === 0) return 'pumpkin';
+    return k;
+  }
+
+  // --- road items -------------------------------------------------------------
+
+  private drawItems(f: FrameCtx, race: Race | null): void {
+    this.itemPool.begin();
+    if (!race || !f.racing) {
+      this.itemPool.end();
+      return;
+    }
+    const order = this.order;
+    order.length = 0;
+    for (const p of race.pickups) order.push(p);
+    for (const o of race.obstacles) order.push(o);
+    order.sort((a, b) => b.roadY - a.roadY);
+
+    const v = f.view;
+    const world = f.world;
+    const gm = world.gradeMul;
+    const obTint = fromRgb(lerp(1, gm[0], 0.6), lerp(1, gm[1], 0.6), lerp(1, gm[2], 0.6));
+    const hx = race.heroX;
+    const hy = race.carY - 40;
+    for (const it of order) {
+      const d = it.roadY - race.road;
+      if (d > VIEW_DIST) continue;
+      const s = v.scaleAt(d);
+      const fog = fogAt(d);
+      const clear = 1 - fog;
+      if ('pull' in it) {
+        const gx = v.projX(v.laneX(it.lane), d);
+        const gy = v.projY(d);
+        if (gy > v.h + 120) continue;
+        const bob = Math.sin(f.clock * 3 + it.roadY * 0.013) * 6;
+        let px = gx;
+        let py = gy + (-STAR_LIFT + bob) * s;
+        let sc = s;
+        const slot = this.itemPool.next();
+        if (it.pull > 0) {
+          const k = it.pull * it.pull;
+          px = lerp(px, hx, k);
+          py = lerp(py, hy, k);
+          sc = lerp(s, 0.7, it.pull);
+        } else slot.setShadow(gx, gy, 24 * s, 0.16 * clear);
+        const wob = Math.sin(f.clock * 2.2 + it.lane * 1.7) * 0.14;
+        const isRainbow = it.kind === 'rainbow';
+        const b = this.bank.get(isRainbow ? 'rainbow' : 'star');
+        if (b) {
+          slot.setBody(b, px, py, sc, sc);
+          slot.body.rotation = wob;
+          slot.body.alpha = clear;
+        }
+        // Halo: soft additive glow, stronger at night.
+        slot.glow.visible = true;
+        slot.glow.position.set(px, py);
+        const halo = STAR_R * (isRainbow ? 2.2 : 1.6 + 0.6 * world.night) * sc;
+        slot.glow.scale.set((halo * 2) / 128);
+        slot.glow.tint = isRainbow ? hsv(fposmod(f.clock * 0.5, 1), 0.5, 1) : 0xffe9a0;
+        slot.glow.alpha = (isRainbow ? 0.5 : 0.35 + 0.35 * world.night) * clear;
+        const tw = 0.5 + 0.5 * Math.sin(f.clock * 5 + it.roadY);
+        if (tw > 0.55) {
+          slot.spark.visible = true;
+          slot.spark.position.set(px + STAR_R * 0.9 * sc, py - STAR_R * 0.8 * sc);
+          slot.spark.scale.set((9 * sc * tw * 2) / 64);
+          slot.spark.alpha = 0.9 * clear;
+        }
+        continue;
+      }
+      // Obstacle.
+      const ob = it;
+      const gx = v.projX(race.obstacleX(ob), d);
+      const gy = v.projY(d);
+      if (gy > v.h + 120) continue;
+      const slot = this.itemPool.next();
+      const shadow = OB_SHADOW[ob.kind] ?? 0;
+      if (shadow) slot.setShadow(gx, gy + 2 * s, shadow * s, 0.2 * clear);
+      const rolling = ob.kind === 'hedgehog' && ob.mv === 'roll' && ob.go;
+      const key = rolling ? 'ob:hedgeball' : `ob:${ob.kind}`;
+      const frame = ob.walking ? this.bank.frameAt(key, f.clock, ob.sd) : 0;
+      const b = this.bank.get(key, { variant: ob.kind === 'rock' && world.winter ? 1 : 0, frame });
+      if (!b) continue;
+      const face = ob.face < 0 ? -1 : 1;
+      if (key === 'ob:ball' || key === 'ob:hedgeball') {
+        const cy = 26;
+        slot.setBodyRot(b, gx, gy, s, s, cy, ob.lx * 2.4 * (key === 'ob:hedgeball' ? ob.dir : 1));
+      } else slot.setBody(b, gx, gy, s * face, s);
+      slot.body.tint = obTint;
+      slot.body.alpha = clamp(clear, 0, 1);
+    }
+    this.itemPool.end();
+  }
+}

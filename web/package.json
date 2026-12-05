@@ -1,0 +1,27 @@
+{
+  "name": "zirochky",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Зірочки — endless star race for little kids (web version)",
+  "scripts": {
+    "assets": "node scripts/prepare-assets.mjs",
+    "predev": "node scripts/prepare-assets.mjs --if-missing",
+    "dev": "vite",
+    "prebuild": "node scripts/prepare-assets.mjs --if-missing",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/nunito": "^5.3.0",
+    "pixi-filters": "^6.1.5",
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
