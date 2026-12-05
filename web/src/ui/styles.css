@@ -860,6 +860,13 @@
 .phone .one-touch .speedo { bottom: calc(var(--sb) + var(--u) * 3); left: calc(var(--sl) + var(--u) * 3); }
 .phone .one-touch { --ar: max(76px, calc(var(--u) * 19)); }
 .phone .hud-enter .steer-l { animation-name: he-right; }
+/* phone menu: the corner buttons (shop, trophy, album, gear, fullscreen) stack down the right edge;
+   a row of five ran into «Хто грає?» and the hero's name on a narrow landscape screen */
+.phone .side-col {
+  --hit: max(46px, calc(var(--u) * 12));
+  flex-direction: column; align-items: flex-end;
+  gap: calc(var(--u) * 1.3);
+}
 
 /* ---------- sticker album + toast ---------- */
 .st-pic { position: relative; width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
