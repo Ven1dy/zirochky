@@ -4,6 +4,7 @@
   position: fixed;
   inset: 0;
   z-index: 50;
+  container-type: size; /* cqh: the page may be drawn turned (Orient.ts) */
   background: linear-gradient(#46acff, #d4f0ff 27%);
   transition: opacity 0.5s ease;
   font-family: 'Nunito Variable', 'Nunito', system-ui, sans-serif;
@@ -33,7 +34,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: 6vh;
+  top: 6cqh;
   text-align: center;
   font-size: clamp(36px, 11vmin, 110px);
   line-height: 1;

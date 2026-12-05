@@ -21,7 +21,11 @@ function toggle(): void {
     } else {
       const de = document.documentElement as FsEl;
       const p = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen?.();
-      void p?.catch?.(() => {});
+      // Phones (Android): in fullscreen the screen may be locked to landscape, auto-rotate or not; where
+      // it can't, a phone held upright keeps the page drawn turned (core/Orient.ts).
+      void Promise.resolve(p)
+        .then(() => (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })?.lock?.('landscape'))
+        .catch(() => {});
     }
   } catch {
     /* the browser said no (iframe without allowfullscreen, etc.) */

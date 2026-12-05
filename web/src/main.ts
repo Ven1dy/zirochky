@@ -9,6 +9,7 @@ import { DECOS } from './config/shop';
 import { Game } from './core/Game';
 import { Haptics } from './core/Haptics';
 import { Input } from './core/Input';
+import { toApp } from './core/Orient';
 import { GameRenderer } from './render/Renderer';
 import { initI18n, t } from './i18n';
 import { DomUi } from './ui/Ui';
@@ -70,7 +71,8 @@ async function boot(): Promise<void> {
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     const s = game.view.scale;
-    game.tap(e.clientX / s, e.clientY / s);
+    const p = toApp(e.clientX, e.clientY);
+    game.tap(p.x / s, p.y / s);
   });
   // Touch pointerdown is not a user activation on every browser; pointerup/click are.
   for (const ev of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) {

@@ -7,6 +7,7 @@ import { StickerPic } from '../stickerArt';
 import type { UiActions, UiState } from '../types';
 import { button, el, replay, type Component } from './dom';
 import { albumIcon } from './icons';
+import { appRect, toApp } from '../../core/Orient';
 import { DEST_ICONS } from './tripIcons';
 
 interface Cell {
@@ -206,13 +207,15 @@ export class AlbumPanel implements Component {
     this.pages.forEach((p, i) => el('span', 'bk-num', p, String(i + 1)));
     // swipe to turn
     this.book.addEventListener('pointerdown', (e) => {
-      this.swipeX = e.clientX;
-      this.swipeY = e.clientY;
+      const p = toApp(e.clientX, e.clientY);
+      this.swipeX = p.x;
+      this.swipeY = p.y;
       this.swiped = false;
     });
     this.book.addEventListener('pointerup', (e) => {
-      const dx = e.clientX - this.swipeX;
-      const dy = e.clientY - this.swipeY;
+      const p = toApp(e.clientX, e.clientY);
+      const dx = p.x - this.swipeX;
+      const dy = p.y - this.swipeY;
       this.swipeX = NaN;
       if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.2) {
         this.swiped = true;
@@ -290,16 +293,16 @@ export class AlbumPanel implements Component {
   /** A new sticker's first tap: its «new» star peels off, flies up spinning and fades in a puff of sparkles. */
   private peel(root: HTMLElement): void {
     const star = root.querySelector<HTMLElement>('.al-new');
-    const r = star?.getBoundingClientRect();
+    const r = star && appRect(star.getBoundingClientRect());
     root.classList.remove('fresh');
     if (!star || !r?.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const m = this.modal.getBoundingClientRect();
+    const m = appRect(this.modal.getBoundingClientRect());
     const x = r.left - m.left;
     const y = r.top - m.top;
     const s = r.height;
     const fly = el('span', 'al-peel t-ink', this.modal, '★');
     fly.style.cssText = `left:${x}px;top:${y}px;width:${r.width}px;height:${s}px;font-size:${getComputedStyle(star).fontSize}`;
-    const d = root.getBoundingClientRect().left + root.offsetWidth / 2 > m.left + m.width / 2 ? 1 : -1; // fly outwards
+    const d = appRect(root.getBoundingClientRect()).left + root.offsetWidth / 2 > m.left + m.width / 2 ? 1 : -1; // fly outwards
     fly.animate([
       { transform: 'translate(0, 0) rotate(0deg) scale(1)' },
       // a corner lifts off the paper
@@ -324,7 +327,7 @@ export class AlbumPanel implements Component {
 
   /** Size the book to the window and pick one page or a spread. */
   private layout(): void {
-    const r = this.modal.getBoundingClientRect();
+    const r = appRect(this.modal.getBoundingClientRect());
     const u = Math.min(24, Math.max(3.4, Math.min(r.width, r.height) / 100));
     const cs = getComputedStyle(this.modal);
     const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);

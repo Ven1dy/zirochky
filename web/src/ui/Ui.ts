@@ -11,6 +11,7 @@ import { StickerToast } from './components/StickerToast';
 import { setStickerArt, type StickerArtFn } from './stickerArt';
 import { onLangChange } from '../i18n';
 import type { Component } from './components/dom';
+import { appRect } from '../core/Orient';
 
 /**
  * DOM overlay for the menu, the race HUD and the cheer banner.
@@ -98,8 +99,8 @@ export class DomUi implements GameUi {
     const root = this.root;
     root.classList.add('menu-leave', 'hud-enter');
     const play = root.querySelector<HTMLElement>('.play-btn');
-    const rb = root.getBoundingClientRect();
-    const pb = play?.getBoundingClientRect();
+    const rb = appRect(root.getBoundingClientRect());
+    const pb = play && appRect(play.getBoundingClientRect());
     if (pb && pb.width > 0) {
       const burst = document.createElement('div');
       burst.className = 'go-burst';

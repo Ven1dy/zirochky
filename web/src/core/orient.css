@@ -1,0 +1,27 @@
+/* Orient.ts: a phone showing the page upright gets the whole game drawn turned 90° clockwise. */
+html.rot #stage,
+html.rot #ui,
+html.rot #splash {
+  inset: auto;
+  top: 0;
+  left: 100%;
+  width: var(--app-w);
+  height: var(--app-h);
+  transform-origin: 0 0;
+  transform: rotate(90deg);
+}
+
+/* the screen's notch / home bar sides turn with the page */
+html.rot .ui-root {
+  --sl: max(env(safe-area-inset-top), 0px);
+  --sr: max(env(safe-area-inset-bottom), 0px);
+  --st: max(env(safe-area-inset-right), 0px);
+  --sb: max(env(safe-area-inset-left), 0px);
+}
+
+/* a turned list scrolls along the screen's other axis */
+html.rot .ui-root .lb-full,
+html.rot .ui-root .set-list,
+html.rot .ui-root .sh-body {
+  touch-action: pan-x pan-y;
+}

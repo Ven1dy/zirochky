@@ -22,6 +22,8 @@
 
   position: fixed;
   inset: 0;
+  /* sizes and layouts follow this box, not the window: on a phone held upright it is drawn turned (core/Orient.ts) */
+  container: ui / size;
   overflow: hidden;
   pointer-events: none;
   z-index: 10;
@@ -168,11 +170,11 @@
 }
 .hero-name.bump { animation: bump 0.45s var(--spring); }
 
-.stage { position: absolute; left: 0; right: 0; top: calc(var(--st) + var(--u) * 29); bottom: calc(var(--sb) + var(--u) * 33); --step: min(calc(var(--u) * 36), 30vw); }
+.stage { position: absolute; left: 0; right: 0; top: calc(var(--st) + var(--u) * 29); bottom: calc(var(--sb) + var(--u) * 33); --step: min(calc(var(--u) * 36), 30cqw); }
 .hero {
   position: absolute;
   left: 50%; top: 50%;
-  --hs: min(calc(var(--u) * 42), 60vw);
+  --hs: min(calc(var(--u) * 42), 60cqw);
   width: var(--hs);
   height: var(--hs);
   margin: calc(var(--hs) / -2) 0 0 calc(var(--hs) / -2);
@@ -419,7 +421,7 @@
   mask-image: radial-gradient(circle, #000 8%, transparent 62%);
   animation: spin 14s linear infinite;
 }
-.cheer-inner { position: relative; text-align: center; max-width: 94vw; }
+.cheer-inner { position: relative; text-align: center; max-width: 94cqw; }
 .cheer-inner.pop { animation: cheer-pop 0.6s var(--spring); }
 .cheer-row { display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * 2.5); }
 .cheer-title { font-size: calc(var(--u) * 14); line-height: 1.05; color: var(--yellow); }
@@ -456,7 +458,7 @@
 }
 .seg-btn.on .seg-ico { opacity: 1; filter: none; }
 .seg-hint { font-size: calc(var(--u) * 3.2); line-height: 1.1; color: #fff; padding-left: calc(var(--u) * 1); max-width: calc(var(--u) * 30); }
-@media (max-height: 460px) { .seg-hint { display: none; } }
+@container ui (max-height: 460px) { .seg-hint { display: none; } }
 .lane-seg { flex-direction: row; align-self: stretch; }
 .lane-seg .seg-btn { flex: 1; justify-content: center; padding: 0 calc(var(--u) * 1.6); }
 .lane-seg .lane-ico { width: calc(var(--u) * 7.2); }
@@ -471,7 +473,7 @@
 }
 .lb-card {
   position: relative;
-  width: min(calc(var(--u) * 92), 92vw);
+  width: min(calc(var(--u) * 92), 92cqw);
   max-height: calc(100% - var(--st) - var(--sb) - var(--u) * 6);
   padding: calc(var(--u) * 2.4) calc(var(--u) * 3) calc(var(--u) * 3);
   border-radius: calc(var(--u) * 6);
@@ -523,7 +525,7 @@
 
 /* ================= GAME OVER ================= */
 .over { background: rgba(58, 43, 77, 0.35); pointer-events: auto; }
-.over-wrap { position: relative; display: grid; place-items: center; max-width: 94vw; }
+.over-wrap { position: relative; display: grid; place-items: center; max-width: 94cqw; }
 .over-shine {
   position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 150); height: calc(var(--u) * 150);
   margin: calc(var(--u) * -75) 0 0 calc(var(--u) * -75); border-radius: 50%;
@@ -533,8 +535,8 @@
 }
 .over-card.best ~ .over-shine, .over-wrap:has(.best) .over-shine { opacity: 1; }
 .over-card {
-  position: relative; width: min(calc(var(--u) * 80), 92vw);
-  max-height: calc(100vh - var(--st) - var(--sb) - var(--u) * 4);
+  position: relative; width: min(calc(var(--u) * 80), 92cqw);
+  max-height: calc(100cqh - var(--st) - var(--sb) - var(--u) * 4);
   padding: calc(var(--u) * 3) calc(var(--u) * 3.4) calc(var(--u) * 3.6);
   border-radius: calc(var(--u) * 7); background: rgba(255, 246, 230, 0.85);
   display: grid; grid-template-columns: 1fr; gap: calc(var(--u) * 2); align-items: center;
@@ -557,8 +559,8 @@
 .over-btn.again { background: linear-gradient(180deg, #6ee08f, #2fb85f 60%, var(--green)); }
 .over-btn.home { background: linear-gradient(180deg, #7fb0ff, var(--blue)); }
 .over-btn:active { transform: translateY(calc(var(--sh) * 0.7)) scale(0.96); box-shadow: 0 calc(var(--sh) * 0.3) 0 var(--ink); }
-@media (min-aspect-ratio: 3/2) {
-  .over-card { width: min(calc(var(--u) * 128), 94vw); grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 3.4); }
+@container ui (min-aspect-ratio: 3/2) {
+  .over-card { width: min(calc(var(--u) * 128), 94cqw); grid-template-columns: 1fr 1fr; gap: calc(var(--u) * 3.4); }
   .over-btns { flex-wrap: wrap; justify-content: center; }
 }
 
@@ -571,17 +573,17 @@
 
 .trip-pick {
   /* card size: fits 5 in a row between the side panels and 2 rows between the title and «Поїхали!» */
-  --cw: min(calc(var(--u) * 25), calc((100vw - var(--u) * 90) / 5), calc((100vh - var(--st) - var(--sb) - var(--u) * 52) / 2));
+  --cw: min(calc(var(--u) * 25), calc((100cqw - var(--u) * 90) / 5), calc((100cqh - var(--st) - var(--sb) - var(--u) * 52) / 2));
   display: none; position: absolute; z-index: 4; left: 50%; translate: -50% -50%;
-  top: calc(var(--st) + (100vh - var(--st) - var(--sb) - var(--u) * 26) / 2);
+  top: calc(var(--st) + (100cqh - var(--st) - var(--sb) - var(--u) * 26) / 2);
   width: calc(var(--cw) * 5 + var(--u) * 12);
   flex-wrap: wrap; justify-content: center; align-content: center; gap: calc(var(--u) * 3);
   pointer-events: none;
 }
 .trip-pick.on { display: flex; }
 /* portrait: the side panels sit above, so the cards may use the full width, a bit lower down */
-@media (max-aspect-ratio: 1/1) {
-  .trip-pick { --cw: min(calc(var(--u) * 25), calc((100vw - var(--u) * 20) / 5)); top: 58%; }
+@container ui (max-aspect-ratio: 1/1) {
+  .trip-pick { --cw: min(calc(var(--u) * 25), calc((100cqw - var(--u) * 20) / 5)); top: 58%; }
 }
 .trip-card {
   position: relative; pointer-events: auto; flex: none;
@@ -620,7 +622,7 @@
 
 .trip-bar {
   position: absolute; left: 50%; translate: -50% 0; top: calc(var(--st) + var(--u) * 2);
-  width: min(calc(var(--u) * 78), 52vw); height: calc(var(--u) * 9); border-radius: 99px;
+  width: min(calc(var(--u) * 78), 52cqw); height: calc(var(--u) * 9); border-radius: 99px;
   display: flex; align-items: center; padding: 0 calc(var(--u) * 1.4); gap: calc(var(--u) * 1.2);
 }
 .trip-bar[hidden] { display: none; }
@@ -647,7 +649,7 @@
 .arrive-name { font-size: calc(var(--u) * 5.2); line-height: 1.1; color: #fff; }
 .over-btn.next { background: linear-gradient(180deg, #ffd27a, #ff9f1c); }
 .arrive-card .over-btns { flex-wrap: wrap; justify-content: center; }
-@media (min-aspect-ratio: 3/2) { .arrive-card { grid-template-columns: 1fr; width: min(calc(var(--u) * 100), 94vw); } }
+@container ui (min-aspect-ratio: 3/2) { .arrive-card { grid-template-columns: 1fr; width: min(calc(var(--u) * 100), 94cqw); } }
 
 /* ================= HEARTS ================= */
 .hud-tl .hearts { display: flex; gap: calc(var(--u) * 1); margin: calc(var(--u) * -2.5) 0 calc(var(--u) * -1.5) calc(var(--u) * 0.6); }
@@ -701,7 +703,7 @@
   pointer-events: none; animation: new-pop 1.6s ease-in-out infinite;
 }
 @keyframes new-pop { 0%, 100% { transform: scale(1) rotate(0); } 50% { transform: scale(1.22) rotate(18deg); } }
-@media (max-aspect-ratio: 3/2), (max-height: 500px) { .seg-hint { display: none; } }
+@container ui (max-aspect-ratio: 3/2) or (max-height: 500px) { .seg-hint { display: none; } }
 .lb-card { max-height: calc(100% - var(--u) * 10); display: flex; flex-direction: column; }
 .lb-card .lb-full { overflow-y: auto; min-height: 0; touch-action: pan-y; pointer-events: auto; }
 
@@ -714,7 +716,7 @@
 .set-modal { padding: calc(var(--st) + 10px) calc(var(--sr) + 10px) calc(var(--sb) + 10px) calc(var(--sl) + 10px); }
 .set-card { --u: calc(clamp(3.4px, 1vmin, 24px) * var(--fit, 1)); width: max-content; max-width: none; max-height: 100%; }
 /* Landscape: «Звук і вібрація» | «Гра і керування», then «Мова» | «Почати спочатку» under them. */
-@media (min-aspect-ratio: 1/1) {
+@container ui (min-aspect-ratio: 1/1) {
   .set-list { grid-template-columns: 1fr 1fr; }
   .set-list > .set-lang, .set-list > .set-reset { margin-top: calc(var(--u) * 0.6); }
 }
@@ -834,6 +836,30 @@
 .one-touch .pedals { display: none; }
 .one-touch .steer { width: calc(var(--hit) * 1.7); height: calc(var(--hit) * 1.7); margin-top: calc(var(--hit) * -0.85); }
 .one-touch .steer-r { right: calc(var(--sr) + var(--u) * 2.5); }
+
+/* ---------- phone HUD (html.phone, core/Orient.ts) ----------
+   Left thumb: brake | gas in a row under the speedometer. Right thumb: both steering arrows side by side. */
+.phone .ui-root { --pd: max(60px, calc(var(--u) * 15)); --ar: max(64px, calc(var(--u) * 16)); }
+.phone .hud-tl { gap: calc(var(--u) * 4); }
+.phone .pedals {
+  right: auto; left: calc(var(--sl) + var(--u) * 3); bottom: calc(var(--sb) + var(--u) * 3);
+  flex-direction: row-reverse; align-items: flex-end; gap: calc(var(--u) * 2.2);
+}
+.phone .pedal { width: var(--pd); height: var(--pd); border-radius: calc(var(--pd) * 0.28); }
+.phone .pedal-brake { height: calc(var(--pd) * 0.86); }
+.phone .speedo {
+  right: auto; left: calc(var(--sl) + var(--u) * 3 + (var(--pd) * 2 + var(--u) * 2.2 - var(--u) * 27) / 2); /* centred over the pedals */
+  bottom: calc(var(--sb) + var(--u) * 3 + var(--pd) + var(--sh) + var(--u) * 2);
+}
+.phone .steer, .phone .one-touch .steer {
+  top: auto; bottom: calc(var(--sb) + var(--u) * 3 + var(--sh));
+  width: var(--ar); height: var(--ar); margin-top: 0; padding: calc(var(--ar) * 0.2);
+}
+.phone .steer-r, .phone .one-touch .steer-r { right: calc(var(--sr) + var(--u) * 3); }
+.phone .steer-l { left: auto; right: calc(var(--sr) + var(--u) * 3 + var(--ar) + var(--u) * 3.5); }
+.phone .one-touch .speedo { bottom: calc(var(--sb) + var(--u) * 3); left: calc(var(--sl) + var(--u) * 3); }
+.phone .one-touch { --ar: max(76px, calc(var(--u) * 19)); }
+.phone .hud-enter .steer-l { animation-name: he-right; }
 
 /* ---------- sticker album + toast ---------- */
 .st-pic { position: relative; width: 100%; aspect-ratio: 1; display: grid; place-items: center; }
@@ -1088,7 +1114,7 @@
 /* --- shop --- */
 .sh-card {
   position: relative;
-  width: min(calc(var(--u) * 134), 96vw);
+  width: min(calc(var(--u) * 134), 96cqw);
   height: calc(100% - var(--st) - var(--sb) - var(--u) * 4);
   max-height: calc(var(--u) * 92);
   padding: calc(var(--u) * 1.8) calc(var(--u) * 2.4) calc(var(--u) * 2.2);
@@ -1320,7 +1346,7 @@
 /* touch screens have no keyboard: no tab switch, just the rules under a plain title */
 @media (hover: none) { .ht-tab:not(.on) { display: none; } .ht-tab.on { background: none; pointer-events: none; } }
 /* no room beside the hero stage on narrow or short screens; the trip page's cards fill the middle */
-@media (max-aspect-ratio: 4/3), (max-height: 420px) { .howto { display: none; } }
+@container ui (max-aspect-ratio: 4/3) or (max-height: 420px) { .howto { display: none; } }
 
 /* ================= START: «Грати» → race (ui/Ui.ts leaveMenu, components/Go.ts) ================= */
 /* The menu stays up ~0.5 s after the switch and flies apart; the hero leaps off the top of the screen
@@ -1354,7 +1380,7 @@
 @keyframes ml-leap {
   0% { transform: translateY(0) scale(1); animation-timing-function: ease-out; }
   28% { transform: translateY(calc(var(--u) * 4)) scale(1.14, 0.8); animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.5); }
-  100% { transform: translateY(-115vh) scale(0.75, 1.25); }
+  100% { transform: translateY(-115cqh) scale(0.75, 1.25); }
 }
 
 /* stars and rings burst out of «Грати» */
@@ -1393,7 +1419,7 @@
 @keyframes he-right { from { transform: translateX(calc(var(--u) * 30)); opacity: 0; } }
 
 /* «Поїхали!»: pops when the hero lands, then floats up and away */
-.go-banner { position: absolute; left: 0; right: 0; top: calc(var(--st, 0px) + 11vh); display: none; justify-content: center; pointer-events: none; z-index: 5; }
+.go-banner { position: absolute; left: 0; right: 0; top: calc(var(--st, 0px) + 11cqh); display: none; justify-content: center; pointer-events: none; z-index: 5; }
 .go-banner.show { display: flex; }
 .go-row { display: flex; align-items: center; gap: calc(var(--u) * 2.5); opacity: 0; }
 .go-banner.show .go-row { animation: go-pop 1.3s 0.05s both; }

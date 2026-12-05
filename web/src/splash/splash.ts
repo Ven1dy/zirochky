@@ -7,6 +7,7 @@
 
 import './splash.css';
 import { CAR_Y, DEPTH, HORIZON, LANE_W_BY } from '../config/constants';
+import { appSize } from '../core/Orient';
 
 export interface SplashApi {
   /** The game is ready. `wait` = show ▶ and wait for a tap; else fade out now. `onClose` runs as it fades. */
@@ -51,8 +52,7 @@ function mount(root: HTMLElement): SplashApi {
   let W = 0, H = 0, dpr = 1, k = 1, w = 0, h = 0;
   const resize = (): void => {
     dpr = Math.min(devicePixelRatio || 1, 2);
-    W = innerWidth;
-    H = innerHeight;
+    ({ w: W, h: H } = appSize());
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     k = Math.min(W / 1280, H / 720);

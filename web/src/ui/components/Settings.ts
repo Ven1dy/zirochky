@@ -3,6 +3,7 @@ import { fpsIcon, gearIcon, globeIcon, handIcon, noteIcon, resetIcon, speakerIco
 import { lang, langName, stepLang, t } from '../../i18n';
 import { sandboxIcon } from './locks';
 import type { UiActions, UiState } from '../types';
+import { appSize } from '../../core/Orient';
 
 interface Row {
   /** The row (a <button>; a <div> for volume rows, which hold a slider). */
@@ -160,7 +161,8 @@ export class SettingsPanel implements Component {
     const ms = getComputedStyle(this.modal);
     const availW = this.modal.clientWidth - parseFloat(ms.paddingLeft) - parseFloat(ms.paddingRight);
     const availH = this.modal.clientHeight - parseFloat(ms.paddingTop) - parseFloat(ms.paddingBottom);
-    const landscape = innerWidth >= innerHeight;
+    const { w: vw, h: vh } = appSize();
+    const landscape = vw >= vh;
     let fit = 1;
     // Two passes: a few things (borders, the 44px close button) don't scale with --u.
     for (let i = 0; i < 2; i++) {

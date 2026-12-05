@@ -58,7 +58,8 @@ export class GameRenderer {
       opt.resolution,
     );
     await this.app.init({
-      resizeTo: window,
+      // the host, not the window: on a phone held upright the page is drawn turned (core/Orient.ts)
+      resizeTo: host,
       antialias: opt.antialias ?? true,
       autoDensity: true,
       resolution: this.quality.resolution,
